@@ -69,6 +69,15 @@ class SkillInfo:
     # false choice — hide a toggle the admin should have, or hand out third-party data by
     # default — and a catalog needs only ONE skill of that shape for the collapse to cost.
     guest_by_default: bool = True
+    # Can it EVER run in a shared group room? The group mirror of ``guest_capable``: False for
+    # a skill the host must never expose to a room — one that acts for a single person or reads
+    # internal records — so the admin surface hides the group toggle instead of showing a
+    # switch that can take no effect.
+    group_capable: bool = True
+    # Does it START open in group rooms? The group mirror of ``guest_by_default`` and split from
+    # ``group_capable`` for the same reason: capability answers whether the switch EXISTS, this
+    # answers where the seed leaves it.
+    group_by_default: bool = True
 
 
 # ── the ONE gating class ─────────────────────────────────────────────────────────────
@@ -113,6 +122,22 @@ class TenantSkill:
     skill_id: str
     can_guest: bool = False
     enabled: bool = True
+    # The tenant's group decision, TRISTATE — unlike ``can_guest`` (a plain bool): ``None``
+    # inherits the catalog's ``group_by_default``, ``True``/``False`` override it. An unset
+    # decision must stay distinguishable from an explicit "closed", because the inherited
+    # default can change under it and a backfill would otherwise guess (the same mistake
+    # ``enabled`` exists to prevent).
+    can_group: "bool | None" = None
+
+
+# Sentinel for "the caller did not mention can_group", which must stay distinct from an
+# explicit ``None`` (``None`` MEANS inherit). Only :meth:`enable` needs it, so an enable that
+# flips ``can_guest`` does not silently erase a stored group decision.
+class _Unset:
+    pass
+
+
+_UNSET = _Unset()
 
 
 @runtime_checkable
@@ -122,7 +147,10 @@ class TenantSkillStore(Protocol):
     # Returns EVERY decision, enabled or not — callers filter on ``enabled``. A store that
     # hid the disabled rows would recreate the ambiguity this model exists to remove.
     async def list_skills(self, tenant_id: str) -> list[TenantSkill]: ...
-    async def enable(self, tenant_id: str, skill_id: str, *, can_guest: bool = False) -> bool: ...
+    # ``can_group`` left unset KEEPS the stored group decision — it is remembered across an
+    # enable that only means to flip ``can_guest`` (``None`` passed explicitly sets inherit).
+    async def enable(self, tenant_id: str, skill_id: str, *, can_guest: bool = False,
+                     can_group: "bool | None | _Unset" = _UNSET) -> bool: ...
     async def disable(self, tenant_id: str, skill_id: str) -> bool: ...
     # ATOMIC full-row upsert — the seed's write. It exists because "enable then disable"
     # is two commits, and a process death between them left a premium skill switched ON
@@ -146,12 +174,17 @@ class InMemoryTenantSkillStore:
     async def list_skills(self, tenant_id: str) -> list[TenantSkill]:
         return [s for (t, _s), s in self._by_key.items() if t == tenant_id]
 
-    async def enable(self, tenant_id: str, skill_id: str, *, can_guest: bool = False) -> bool:
-        # changed = newly enabled, re-enabled, or can_guest flipped
+    async def enable(self, tenant_id: str, skill_id: str, *, can_guest: bool = False,
+                     can_group: "bool | None | _Unset" = _UNSET) -> bool:
+        # changed = newly enabled, re-enabled, can_guest flipped, or can_group moved
         prev = self._by_key.get((tenant_id, skill_id))
+        # Unset KEEPS the stored decision (or None when there is no row yet); an explicit
+        # value — including None — overrides it.
+        group = (prev.can_group if prev else None) if isinstance(can_group, _Unset) else can_group
         self._by_key[(tenant_id, skill_id)] = TenantSkill(tenant_id, skill_id, can_guest,
-                                                          enabled=True)
-        return prev is None or not prev.enabled or prev.can_guest != can_guest
+                                                          enabled=True, can_group=group)
+        return (prev is None or not prev.enabled or prev.can_guest != can_guest
+                or prev.can_group != group)
 
     async def forget(self, tenant_id: str, skill_id: str) -> bool:
         return self._by_key.pop((tenant_id, skill_id), None) is not None
@@ -166,9 +199,11 @@ class InMemoryTenantSkillStore:
         # UPSERT, not update: switching OFF a skill the tenant has no row for yet (the catalog
         # gained it after this tenant was seeded — the very case a backfill exists for) is
         # still a decision, and recording nothing let the next seed resurrect it.
-        # KEEP the row and its can_guest: it is the admin's decision, not its absence.
+        # KEEP the row and its can_guest/can_group: they are the admin's decision, not its
+        # absence.
         self._by_key[(tenant_id, skill_id)] = TenantSkill(
-            tenant_id, skill_id, prev.can_guest if prev else False, enabled=False)
+            tenant_id, skill_id, prev.can_guest if prev else False, enabled=False,
+            can_group=prev.can_group if prev else None)
         return True
 
 

@@ -77,6 +77,20 @@ def test_guest_capable_and_guest_by_default_are_independent():
     assert SkillInfo(id="s").guest_by_default is True
 
 
+def test_group_fields_mirror_guest():
+    """The room access has the same two questions as the guest one, and the same split: does
+    the group toggle EXIST (``group_capable``) and where does the seed LEAVE it
+    (``group_by_default``). Both default open, exactly like their guest twins, and stay
+    independent of each other and of the guest pair."""
+    assert SkillInfo(id="s").group_capable is True
+    assert SkillInfo(id="s").group_by_default is True
+    row = SkillInfo(id="s", group_capable=True, group_by_default=False)
+    assert row.group_capable is True and row.group_by_default is False
+    # the group pair and the guest pair do not move each other
+    closed = SkillInfo(id="s", group_capable=False, group_by_default=False)
+    assert closed.guest_capable is True and closed.guest_by_default is True
+
+
 def test_a_catalog_row_is_frozen():
     with pytest.raises(Exception):
         SkillInfo(id="s").id = "other"          # type: ignore[misc]
@@ -141,6 +155,47 @@ async def test_enable_reports_whether_anything_actually_changed(setup, call, cha
         if setup.get("disable"):
             await store.disable("t", "s")
     assert await store.enable("t", "s", **call) is changed
+
+
+async def test_a_decision_defaults_to_inheriting_the_group_default():
+    """``can_group`` is TRISTATE: a fresh decision inherits the catalog (``None``), not a
+    hard-coded open or closed, because the inherited ``group_by_default`` can change under it."""
+    assert TenantSkill(tenant_id="t", skill_id="s").can_group is None
+
+
+async def test_enable_keeps_can_group():
+    """An enable that only means to flip ``can_guest`` must not erase a stored group decision.
+    The stored ``can_group`` survives an unset enable; an explicit value — including ``None`` —
+    overrides it."""
+    store = InMemoryTenantSkillStore()
+    await store.enable("t", "s", can_group=False)
+    await store.enable("t", "s", can_guest=True)            # does not mention can_group
+    (row,) = await store.list_skills("t")
+    assert row.can_guest is True and row.can_group is False
+    # an explicit value, even None, DOES move it
+    await store.enable("t", "s", can_group=True)
+    assert (await store.list_skills("t"))[0].can_group is True
+    await store.enable("t", "s", can_group=None)
+    assert (await store.list_skills("t"))[0].can_group is None
+
+
+async def test_enable_reports_a_group_decision_moving():
+    """A caller that audits on change needs a group move separated from the no-op, like the
+    guest flip. An unset re-enable of an unchanged row is still a no-op."""
+    store = InMemoryTenantSkillStore()
+    assert await store.enable("t", "s", can_group=True) is True       # newly enabled
+    assert await store.enable("t", "s") is False                      # nothing moved, unset kept
+    assert await store.enable("t", "s", can_group=False) is True      # group flipped
+
+
+async def test_disable_keeps_can_group():
+    """``disable`` keeps the group decision for the same reason it keeps ``can_guest``: it is
+    the admin's decision, not its absence, and must be there when the skill comes back."""
+    store = InMemoryTenantSkillStore()
+    await store.enable("t", "s", can_group=True)
+    await store.disable("t", "s")
+    (row,) = await store.list_skills("t")
+    assert row.enabled is False and row.can_group is True
 
 
 async def test_record_writes_the_whole_row_in_one_go():
