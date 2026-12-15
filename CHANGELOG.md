@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **`cogno_persona.skills` — group access, the mirror of guest access.** `SkillInfo` gains
+  `group_capable`/`group_by_default`, the same two-question split as its guest pair (does the
+  room toggle EXIST, and where does the seed leave it), both defaulting open. `TenantSkill`
+  gains `can_group`, TRISTATE unlike `can_guest`: `None` inherits the catalog's
+  `group_by_default`, `True`/`False` override it — an unset decision must stay distinguishable
+  from an explicit "closed" because the inherited default can change under it. `enable` takes an
+  optional `can_group` and, left unset, KEEPS the stored decision, so flipping `can_guest` does
+  not silently erase it; `disable` keeps it for the same reason it keeps `can_guest`. The
+  meaning of a group room, and which role may reach a skill in one, stay the host's.
+
 ## 0.1.1 — 2026-11-06 — release to PyPI of the changes below
 
 Publishes every «Unreleased» entry below, merged since 0.1.0. No change of its own.

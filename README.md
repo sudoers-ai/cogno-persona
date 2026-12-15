@@ -165,8 +165,10 @@ skill_tier(SkillInfo(id="x", is_premium=True))                  # "premium"
 skill_tier(SkillInfo(id="x", is_premium=True, is_default=True))  # "" — two gates, not one
 
 tenant = InMemoryTenantSkillStore()
-await tenant.enable("acme", "x", can_guest=True)   # → True: something actually changed
-await tenant.disable("acme", "x")                  # the row STAYS, switched off
+await tenant.enable("acme", "x", can_guest=True, can_group=True)  # → True: something changed
+await tenant.enable("acme", "x", can_guest=True, can_group=None)  # None: inherit the catalog
+await tenant.enable("acme", "x", can_guest=False)                 # can_group left unset: KEPT
+await tenant.disable("acme", "x")                                 # the row STAYS, switched off
 
 bindings = InMemoryPersonaSkillStore()
 await bindings.set_skills(CORE_SCOPE, "secretary", ["x", "y"])   # global, every tenant
