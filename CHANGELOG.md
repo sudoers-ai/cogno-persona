@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.2 — 2026-12-15
 
 ### Added
 
@@ -14,11 +14,7 @@
   not silently erase it; `disable` keeps it for the same reason it keeps `can_guest`. The
   meaning of a group room, and which role may reach a skill in one, stay the host's.
 
-## 0.1.1 — 2026-11-06 — release to PyPI of the changes below
-
-Publishes every «Unreleased» entry below, merged since 0.1.0. No change of its own.
-
-## Unreleased
+## 0.1.1 — 2026-11-06
 
 ### Added
 
