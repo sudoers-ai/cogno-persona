@@ -41,7 +41,7 @@ alone**, which is the whole argument for a shared mechanism:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Protocol, Sequence, runtime_checkable
+from typing import Any, Mapping, Protocol, Sequence, runtime_checkable
 
 
 @dataclass(frozen=True)
@@ -205,6 +205,43 @@ class InMemoryTenantSkillStore:
             tenant_id, skill_id, prev.can_guest if prev else False, enabled=False,
             can_group=prev.can_group if prev else None)
         return True
+
+
+class InMemorySkillConfigStore(InMemoryTenantSkillStore):
+    """The switch of each skill, and beside it the CONFIG one tenant stored for it — dev/test.
+
+    A skill with knobs needs somewhere to keep them, and that somewhere is the skill's own row: the
+    configuration of a skill nobody switched on has nothing to configure. Two rules follow, and a
+    real adapter keeps both:
+
+    * :meth:`set_config` MERGES — the keys sent change and every other stays, so a page that saves
+      one knob cannot erase the ones it never read;
+    * :meth:`set_config` never CREATES the row. Without one it writes nothing and answers
+      ``False``: an insert here would switch on, by the back door, a skill nobody enabled.
+
+    Disabling keeps the config, for the same reason it keeps the row; :meth:`forget` drops both.
+    Which knobs a skill has, and what a valid value is, are the host's.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._configs: "dict[tuple[str, str], dict[str, Any]]" = {}
+
+    async def config_of(self, tenant_id: str, skill_id: str) -> "dict[str, Any]":
+        """The stored knobs (a copy), ``{}`` when there are none."""
+        return dict(self._configs.get((tenant_id, skill_id), {}))
+
+    async def set_config(self, tenant_id: str, skill_id: str,
+                         values: "Mapping[str, Any]") -> bool:
+        """Merge ``values`` into the stored knobs; ``False``, and nothing written, without a row."""
+        if (tenant_id, skill_id) not in self._by_key:
+            return False
+        self._configs.setdefault((tenant_id, skill_id), {}).update(values)
+        return True
+
+    async def forget(self, tenant_id: str, skill_id: str) -> bool:
+        self._configs.pop((tenant_id, skill_id), None)     # the config lives on the row
+        return await super().forget(tenant_id, skill_id)
 
 
 # scope sentinel for a core (global, persona-level) binding — distinct from any tenant_id.

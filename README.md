@@ -159,7 +159,7 @@ this module names a skill.
 
 ```python
 from cogno_persona import (CORE_SCOPE, InMemoryPersonaSkillStore,
-                           InMemoryTenantSkillStore, SkillInfo, TenantSkill, skill_tier)
+                           InMemorySkillConfigStore, InMemoryTenantSkillStore, SkillInfo, TenantSkill, skill_tier)
 
 skill_tier(SkillInfo(id="x", is_premium=True))                  # "premium"
 skill_tier(SkillInfo(id="x", is_premium=True, is_default=True))  # "" — two gates, not one
@@ -174,6 +174,11 @@ bindings = InMemoryPersonaSkillStore()
 await bindings.set_skills(CORE_SCOPE, "secretary", ["x", "y"])   # global, every tenant
 await bindings.set_skills("acme", "secretary", ["z"])            # one tenant's extra
 await bindings.set_skills(CORE_SCOPE, "secretary", [])           # PersonaSkillClearRefused
+
+knobs = InMemorySkillConfigStore()                               # the switch, and beside it its config
+await knobs.set_config("acme", "x", {"limit": 3})                # → False: no row, nothing written
+await knobs.enable("acme", "x")
+await knobs.set_config("acme", "x", {"limit": 3})                # → True: MERGED, other keys stay
 ```
 
 Both rules are here because a caller got each wrong in production, and neither defect is visible

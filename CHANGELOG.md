@@ -9,6 +9,9 @@
   `FilePromptStore`, which keeps `<root>/<category>/<filename>` and refuses, on every operation,
   a path that resolves outside its root. The categories are a parameter: which groups of prompts
   a deployment lets somebody edit is the host's answer.
+- **`cogno_persona.skills.InMemorySkillConfigStore` — a skill's config beside its switch.**
+  `config_of` and `set_config` over the tenant-skill rows: a write MERGES (the keys sent change,
+  every other stays) and never creates the row, so configuring a skill cannot switch it on.
 
 ## 0.1.2 — 2026-12-15
 
