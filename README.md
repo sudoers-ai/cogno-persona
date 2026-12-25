@@ -31,7 +31,7 @@ pip install cogno-persona          # model + loader + store + selector + compose
 pip install "cogno-persona[yaml]"  # + YAML frontmatter parsing in prompts
 ```
 
-## Seven pieces
+## The pieces
 
 ### 1. `Persona` — the typed container (pydantic)
 
@@ -223,6 +223,21 @@ admin API can refuse it. The number is measured: in the production row this came
 longest declared value is 27 characters and configuration is **5.4%** of a 13 187-character
 blob. The other 94.6% is what a knowledge base is for.
 
+### 9. `prompt_files` — the prompts a deployment lets somebody edit
+
+The store behind a prompt editor: files grouped by category, one directory each. `delete` is
+"back to the shipped default". The categories are yours — the module names none.
+
+```python
+from cogno_persona import FilePromptStore, InMemoryPromptStore
+
+store = FilePromptStore("prompts/", categories=("stages", "personas"))
+await store.put("personas", "vet_voice.txt", "Warm, caring voice.")
+await store.list_prompts()    # {"stages": [], "personas": [{"filename": …, "content": …}]}
+await store.delete("personas", "vet_voice.txt")
+await store.get("personas", "../../secrets.txt")   # ValueError: the path leaves the root
+```
+
 ## Design
 
 | Principle | How |
@@ -232,7 +247,7 @@ blob. The other 94.6% is what a knowledge base is for.
 | Infra-agnostic | no CoreDB / channel / env; the host loads & injects |
 | Runtime-light | one dep (`pydantic`); `Embedder` is type-only from cogno-synapse |
 | Aligned to anima | the four slots match the stage signatures exactly |
-| Pure helpers | loader/selector/compose/capabilities have no I/O beyond reading prompt files |
+| Pure helpers | loader/selector/compose/capabilities have no I/O beyond reading prompt files; `prompt_files` is the one module that writes any |
 | Engine, not content | the capability ENGINE ships here; the TABLE of capabilities is the host's |
 | One declaration, two readings | `render_config_keys` is expressed over `config_values`, so prompt and tool cannot drift |
 

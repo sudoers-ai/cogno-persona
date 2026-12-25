@@ -64,6 +64,7 @@ from cogno_persona.loader import (
     load_prompt,
     parse_frontmatter,
 )
+from cogno_persona.prompt_files import FilePromptStore, InMemoryPromptStore, PromptStore
 from cogno_persona.selector import PersonaSelector, Reranker, cosine
 from cogno_persona.skills import (
     CORE_SCOPE,
@@ -98,6 +99,10 @@ __all__ = [
     "list_versions",
     "current_version",
     "parse_frontmatter",
+    # prompt files (an editor's store; the categories are the host's)
+    "PromptStore",
+    "InMemoryPromptStore",
+    "FilePromptStore",
     # store
     "PersonaStore",
     "InMemoryPersonaStore",

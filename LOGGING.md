@@ -20,6 +20,6 @@ This library follows the Cogno house rule: **libraries emit, the host configures
 ## What gets logged
 - `cogno_persona.loader` — INFO `event=prompt_versioned`; WARNING
   `event=prompt_missing|version_unknown|version_file_missing|meta_parse_failed|frontmatter_parse_failed`.
-- `cogno_persona.{types,store,selector,compose}` — nothing.
+- `cogno_persona.{types,store,selector,compose,prompt_files}` — nothing.
 
 Prompt **bodies** are never logged (only file names / version labels / counts).

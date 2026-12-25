@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **`cogno_persona.prompt_files` — an editable store of prompt files, by category.** The
+  `PromptStore` port (`list_prompts`/`get`/`put`/`delete`) with an in-memory adapter and
+  `FilePromptStore`, which keeps `<root>/<category>/<filename>` and refuses, on every operation,
+  a path that resolves outside its root. The categories are a parameter: which groups of prompts
+  a deployment lets somebody edit is the host's answer.
+
 ## 0.1.2 — 2026-12-15
 
 ### Added
