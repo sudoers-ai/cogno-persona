@@ -19,6 +19,7 @@ from cogno_persona.skills import (
     CORE_SCOPE,
     SKILL_TIERS,
     InMemoryPersonaSkillStore,
+    InMemorySkillConfigStore,
     InMemoryTenantSkillStore,
     PersonaSkillClearRefused,
     PersonaSkillStore,
@@ -326,3 +327,47 @@ def test_the_in_memory_binding_store_satisfies_the_port():
 def test_the_core_scope_is_the_empty_string_and_that_is_load_bearing():
     """It has to be a value no tenant id can ever be, because the two live in the same key."""
     assert CORE_SCOPE == ""
+
+
+# ── the config a tenant stored for a skill lives on the skill's row ──────────────────────
+
+
+async def test_config_is_merged_and_never_replaced():
+    store = InMemorySkillConfigStore()
+    await store.enable("acme", "alpha")
+    assert await store.config_of("acme", "alpha") == {}
+    assert await store.set_config("acme", "alpha", {"limit": 3, "tone": "warm"}) is True
+    assert await store.set_config("acme", "alpha", {"limit": 5}) is True
+    assert await store.config_of("acme", "alpha") == {"limit": 5, "tone": "warm"}
+
+
+async def test_configuring_a_skill_with_no_row_writes_nothing_and_switches_nothing_on():
+    store = InMemorySkillConfigStore()
+    assert await store.set_config("acme", "alpha", {"limit": 3}) is False
+    assert await store.list_skills("acme") == []
+    await store.enable("acme", "alpha")
+    assert await store.config_of("acme", "alpha") == {}       # the refused write left no trace
+
+
+async def test_disabling_keeps_the_config_and_forgetting_drops_it():
+    store = InMemorySkillConfigStore()
+    await store.enable("acme", "alpha")
+    await store.set_config("acme", "alpha", {"limit": 3})
+    await store.disable("acme", "alpha")
+    assert await store.config_of("acme", "alpha") == {"limit": 3}
+    assert await store.set_config("acme", "alpha", {"tone": "warm"}) is True    # the row is there
+    assert await store.forget("acme", "alpha") is True
+    assert await store.config_of("acme", "alpha") == {}
+    assert await store.forget("acme", "alpha") is False
+
+
+async def test_config_is_per_tenant_and_per_skill_and_handed_out_as_a_copy():
+    store = InMemorySkillConfigStore()
+    for tenant, skill in (("acme", "alpha"), ("acme", "beta"), ("globex", "alpha")):
+        await store.enable(tenant, skill)
+    await store.set_config("acme", "alpha", {"limit": 3})
+    assert await store.config_of("acme", "beta") == {}
+    assert await store.config_of("globex", "alpha") == {}
+    (await store.config_of("acme", "alpha"))["limit"] = 99
+    assert await store.config_of("acme", "alpha") == {"limit": 3}
+    assert isinstance(store, TenantSkillStore)                # still the switch it extends

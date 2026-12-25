@@ -1,5 +1,48 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **`cogno_persona.prompt_files` — an editable store of prompt files, by category.** The
+  `PromptStore` port (`list_prompts`/`get`/`put`/`delete`) with an in-memory adapter and
+  `FilePromptStore`, which keeps `<root>/<category>/<filename>` and refuses, on every operation,
+  a path that resolves outside its root (the listing leaves it out). The categories are a
+  parameter: which groups of prompts a deployment lets somebody edit is the host's answer.
+- **`cogno_persona.skills.InMemorySkillConfigStore` — a skill's config beside its switch.**
+  `config_of` and `set_config` over the tenant-skill rows: a write MERGES (the keys sent change,
+  every other stays) and never creates the row, so configuring a skill cannot switch it on.
+- **`cogno_persona.routing` — a request for a persona by name, and the router.**
+  `PersonaRequests` reads, without a model, whether a message asks for one of the host's personas
+  (`explicit_persona_request`), whether that was the whole message (`bare_persona_request`), what
+  is left once it is taken out (`persona_request_removed`), whether it was for the persona already
+  answering (`asked_for_the_active`) and which display names it carries (`display_names_said`).
+  The request frames and the tables they are built from are Portuguese, English and Spanish
+  language data; the name map, the accent fold and the negation-aware search are parameters.
+  `PersonaRouter` keeps the candidates and the base around a `PersonaSelector`; the base, who
+  answers when no candidate is a clear match, is a required argument.
+- **`cogno_persona.prompt_templates` — the template behind a prompt's digest.** The
+  `PromptTemplateStore` port (tenant-scoped, content-addressed: `check_addressed` refuses a text
+  that is not the one behind its digest) with an in-memory adapter; `TemplateRecorder`, the
+  best-effort and throttled writer a host runs inside a turn; and `prompt_provenance`, why a turn
+  carries no label. The digest is a parameter: it must be the function that labelled the turn.
+  New event `prompt_template_remember_failed` (WARNING), with the exception's class and never its
+  text.
+- **`cogno_persona.scope_lexicon` — whether a message speaks a vocabulary the persona owns.**
+  `ScopeLexicon` answers, without a model, whether the relevance guard may be skipped
+  (`skip_scope_for_domain`, with a tolerance for two kinds of typo; `skip_scope_for_skill`),
+  whether a match is strong enough to name a persona to the contact (`offer_grade_match`) and
+  whether anything the turn can reach serves the request (`in_reach_of_this_turn`). The stems, the
+  ambiguous words, the anchor, the catalogue and the accent fold are parameters.
+- **`cogno_persona.scope_compose` — a turn's scope as the composition of its capabilities.**
+  `ScopeTextDir` loads one scope text per capability, `split_contributions` decides which add
+  something to the base, `compose_definition` joins them, and `render_tenant_facts` renders what
+  the tenant published (titles, section headings, catalogue items, each with a ceiling and a count
+  of what was left out). `contribution_record` and `digest_record` put ids, lengths and digests in
+  a trace, never the text. Every sentence a model reads (`union_rule`, `mark`, `FactsWording`) is
+  a parameter with no default, and so are the digest and `sanitize`, the host's prompt guard, which
+  every string of the tenant's goes through before it reaches the block.
+
 ## 0.1.2 — 2026-12-15
 
 ### Added

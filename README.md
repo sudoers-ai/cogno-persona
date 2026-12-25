@@ -31,7 +31,7 @@ pip install cogno-persona          # model + loader + store + selector + compose
 pip install "cogno-persona[yaml]"  # + YAML frontmatter parsing in prompts
 ```
 
-## Seven pieces
+## The pieces
 
 ### 1. `Persona` — the typed container (pydantic)
 
@@ -159,7 +159,7 @@ this module names a skill.
 
 ```python
 from cogno_persona import (CORE_SCOPE, InMemoryPersonaSkillStore,
-                           InMemoryTenantSkillStore, SkillInfo, TenantSkill, skill_tier)
+                           InMemorySkillConfigStore, InMemoryTenantSkillStore, SkillInfo, TenantSkill, skill_tier)
 
 skill_tier(SkillInfo(id="x", is_premium=True))                  # "premium"
 skill_tier(SkillInfo(id="x", is_premium=True, is_default=True))  # "" — two gates, not one
@@ -174,6 +174,11 @@ bindings = InMemoryPersonaSkillStore()
 await bindings.set_skills(CORE_SCOPE, "secretary", ["x", "y"])   # global, every tenant
 await bindings.set_skills("acme", "secretary", ["z"])            # one tenant's extra
 await bindings.set_skills(CORE_SCOPE, "secretary", [])           # PersonaSkillClearRefused
+
+knobs = InMemorySkillConfigStore()                               # the switch, and beside it its config
+await knobs.set_config("acme", "x", {"limit": 3})                # → False: no row, nothing written
+await knobs.enable("acme", "x")
+await knobs.set_config("acme", "x", {"limit": 3})                # → True: MERGED, other keys stay
 ```
 
 Both rules are here because a caller got each wrong in production, and neither defect is visible
@@ -223,6 +228,118 @@ admin API can refuse it. The number is measured: in the production row this came
 longest declared value is 27 characters and configuration is **5.4%** of a 13 187-character
 blob. The other 94.6% is what a knowledge base is for.
 
+### 9. `prompt_files` — the prompts a deployment lets somebody edit
+
+The store behind a prompt editor: files grouped by category, one directory each. `delete` is
+"back to the shipped default". The categories are yours — the module names none.
+
+```python
+from cogno_persona import FilePromptStore, InMemoryPromptStore
+
+store = FilePromptStore("prompts/", categories=("stages", "personas"))
+await store.put("personas", "vet_voice.txt", "Warm, caring voice.")
+await store.list_prompts()    # {"stages": [], "personas": [{"filename": …, "content": …}]}
+await store.delete("personas", "vet_voice.txt")
+await store.get("personas", "../../secrets.txt")   # ValueError: the path leaves the root
+```
+
+### 10. `routing` — who answers this turn, and who was asked for by name
+
+A contact who writes *"transfer me to Gama"* is asking for a persona, and that is decided without
+a model: a closed grammar of request frames (Portuguese, English, Spanish) over **your** name map.
+
+```python
+from cogno_persona import PersonaRequests
+
+requests = PersonaRequests(fold=your_accent_fold, search=your_negation_aware_search)
+names = {"gama": "COORDINATOR", "alfa": "SECRETARY", "front desk": "SECRETARY"}
+
+requests.explicit_persona_request("Please transfer me to Gama", names)       # "COORDINATOR"
+requests.explicit_persona_request("Gama helped me a lot yesterday", names)   # None — a mention
+requests.bare_persona_request("Oi, me transfira para a Gama, por favor", names)           # True
+requests.persona_request_removed("Transfira para a Gama: quero o boleto", names)          # "quero o boleto"
+requests.asked_for_the_active("Transfira para a Gama", names, "COORDINATOR")  # ActiveAsk(rest="")
+```
+
+The tables the frames are built from (`TRANSFER_IMPERATIVES`, `WANT_VERBS`, `CLAUSE_START`, …)
+are public, so a host's own frame can stand on the same grammar. They are language data: no name,
+no persona and no sentence your product says. A contact who asked for whoever is already
+answering gets the fact (`ActiveAsk`), and the reply is yours to write.
+
+`PersonaRouter` is the other reading — similarity. It keeps the candidates and the base (a required
+argument: who answers when nobody is a clear match) around a `PersonaSelector` and threads the active
+persona: `await router.route(text, current_persona_id=active, restrict_to=allowed)`.
+
+### 11. `prompt_templates` — the text behind a prompt's digest
+
+A trace that carries one digest per prompt layer says *whether* two replies ran the same prompt.
+This store says *which* prompt: the TEMPLATE, with the contact placeholders left literal, so a
+row stands for a configuration and holds nothing about a person.
+
+```python
+from cogno_persona import InMemoryPromptTemplateStore, TemplateRecorder
+
+store = InMemoryPromptTemplateStore(digest)          # the SAME function that labelled the turn
+recorder = TemplateRecorder(store)                   # best-effort, throttled per (tenant, digest)
+await recorder.remember_all("acme", {"ego": (digest(template), template)})
+(await store.get("acme", digest(template))).text     # the template, never the rendering
+await store.remember("acme", "ego", digest(template), "another text")   # ValueError
+```
+
+`prompt_provenance(digests, system_prompt)` says why a turn carries no label at all — an override
+replaced the persona's prompts, or there was nothing to stamp. Two different silences.
+
+### 12. `scope_lexicon` — is this message about something the persona owns?
+
+A guard that reads one message with no context refuses what it cannot place. Before you ask a
+model, ask your own vocabulary:
+
+```python
+from cogno_persona import ScopeLexicon, SkillInfo
+
+lexicon = ScopeLexicon(
+    fold=your_accent_fold,
+    patterns={"ledger": ("lancament", "saldo", "saida")},      # stems per module, folded
+    weak_terms={"ledger": ("saida",)},                         # also an ordinary word: "exit"
+    anchor=r"r\$|\breais\b",                                   # what makes a weak hit a real one
+    catalog=[SkillInfo(id="list_magazine", name="Listar Revista")])
+
+lexicon.skip_scope_for_domain("apaga o lançamento da padaria", ["ledger"])   # True → skip the guard
+lexicon.offer_grade_match("a saída do prédio é ali", ["ledger"])              # False → offer nobody
+lexicon.in_reach_of_this_turn("que revista eu leio primeiro?", modules=["ledger"],
+                              surface_skills=[], offered_tools=["list_magazine"])   # True
+```
+
+The error to avoid is the false BLOCK, so a skip matches stems and forgives two typos (a missing
+inner letter, two swapped ones), while an offer that names a persona to the contact does neither.
+`typo_hit` is public so you can sweep your own corpus before you add a stem.
+
+### 13. `scope_compose` — one scope definition out of everything the turn holds
+
+The guard reads one definition; a persona holds several capabilities. When the slot of one of
+them says "only this", the guard refuses what another could have served. The fix is not one more
+sentence — it is to give the guard all the definitions.
+
+```python
+from cogno_persona import (ScopeTextDir, compose_definition, contribution_record, render_tenant_facts,
+                           scope_with_the_facts, split_contributions)
+
+scopes = ScopeTextDir("prompts/scope")                         # <id>.txt per capability
+found = [c for c in map(scopes.contribution, held_this_turn) if c]
+kept, dropped = split_contributions(base, found)               # what adds something to the base
+scope = compose_definition(base, [c.text for c in kept], union_rule=UNION_RULE, mark=MARK)
+scope = scope_with_the_facts(scope, render_tenant_facts("Handbook", ["Price list", "Syllabus"],
+                                                        wording=FACTS_WORDING,
+                                                        sanitize=your_prompt_guard))
+trace["scope"] = contribution_record(kept, digest=digest)      # ids, lengths, digests — no text
+```
+
+Every sentence the guard reads is yours: `union_rule`, `mark` and `FactsWording` have no default.
+A title, a heading or an item's name is not: somebody else wrote it, so each goes through `sanitize`,
+a required argument. The library ships no prompt guard; pass the one your prompts already use.
+Nothing to add returns the base byte for byte, and an empty base stays empty, so a guard an
+earlier decision skipped is never armed again.
+
 ## Design
 
 | Principle | How |
@@ -232,8 +349,10 @@ blob. The other 94.6% is what a knowledge base is for.
 | Infra-agnostic | no CoreDB / channel / env; the host loads & injects |
 | Runtime-light | one dep (`pydantic`); `Embedder` is type-only from cogno-synapse |
 | Aligned to anima | the four slots match the stage signatures exactly |
-| Pure helpers | loader/selector/compose/capabilities have no I/O beyond reading prompt files |
+| Pure helpers | loader/selector/compose/capabilities have no I/O beyond reading prompt files (`scope_compose` reads its scope texts); `prompt_files` is the one module that writes any |
 | Engine, not content | the capability ENGINE ships here; the TABLE of capabilities is the host's |
+| Grammar, not names | `routing` ships the language of asking for somebody; who can be asked for is the host's name map |
+| The guard's words are the host's | every sentence `scope_compose` puts in a prompt arrives as a parameter, so an upgrade of the library cannot reword it |
 | One declaration, two readings | `render_config_keys` is expressed over `config_values`, so prompt and tool cannot drift |
 
 See [docs/HOST_INTEGRATION.md](docs/HOST_INTEGRATION.md) and [LOGGING.md](LOGGING.md).

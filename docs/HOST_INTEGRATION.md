@@ -65,6 +65,37 @@ wrap the embedder in `cogno_synapse.CachingEmbedder`, or precompute once and pas
 `candidate_vectors={persona_id: vec}` to `select()`. The selector itself is a pure
 function of its inputs — the TTL cache the parent kept per tenant is your job.
 
+## 2b. A persona asked for by name
+
+Similarity is a guess; a request by name is not. Read it first, and let it win:
+
+```python
+from cogno_persona import PersonaRequests
+
+requests = PersonaRequests(fold=fold, search=search_unnegated)      # one instance per process
+
+asked = requests.explicit_persona_request(user_text, names)
+if asked and asked in reachable:                                    # YOUR access check
+    active = asked
+```
+
+What you pass in:
+
+- **`fold(text) -> str`** — your accent fold: lower-case, no accents, an ASCII apostrophe. It is
+  also called one character at a time, so it must not trim or collapse blanks.
+- **`search(patterns, folded) -> bool`** — a search that skips a negated match («não quero falar
+  com a Gama» asks for nobody). Use the one your other matchers use: two of them that disagree
+  about what a negation is will route a contact who just declined.
+- **`names`** — `{folded name: persona_id}`: display names, ids, role words, and what a contact
+  calls your front desk. A name that is not in the map is never a request.
+
+What you do with the answer is yours: whether the identity may reach that persona, what to say
+when it may not, and what to say to a contact who asked for whoever is already answering
+(`asked_for_the_active` returns the fact and what else the message asked, never a sentence).
+
+`display_names_said(text, names, roster, roles=…)` is the weaker question — whose name does the
+text carry? — for a host that hands work over without a request frame.
+
 ## 3. Composing prompts for the pipeline
 
 Build the four prompts and hand them to the anima stages. `compose_prompt` does the
@@ -93,6 +124,71 @@ await superego.check_input_scope(ctx_obj, backend, scope_prompt=scope_prompt)
 await superego.evaluate(ctx_obj, backend, limits_prompt=limits_prompt)
 await superego.voice(ctx_obj, backend, voice_prompt=voice_prompt)
 ```
+
+## 3a. Skipping the relevance guard on the persona's own vocabulary
+
+The guard is a cost gate that reads one message out of context, and its expensive mistake is
+refusing a customer. `ScopeLexicon` decides the easy cases before it, over tables you own:
+
+```python
+from cogno_persona import ScopeLexicon
+
+LEXICON = ScopeLexicon(fold=fold, patterns=STEMS, weak_terms=AMBIGUOUS, anchor=MONEY,
+                       catalog=SKILLS_CATALOG)
+
+if (LEXICON.skip_scope_for_domain(user_text, active.allowed_modules)
+        or LEXICON.skip_scope_for_skill(user_text, skills_offered_this_turn)):
+    scope_prompt = ""                                   # in scope: the guard is not asked
+```
+
+- Write the stems the way `fold` leaves the text (lower-case, no accents). Before adding one, run
+  `typo_hit` and an exact search over messages you already have: a stem that is also a common word
+  belongs in `weak_terms`.
+- A skill's vocabulary is its catalogue NAME, so name skills in the language your contacts write.
+- `in_reach_of_this_turn` is the same tables read for their *no*: hand its `False` to whatever
+  judges the reply, and "I can't do that" stops looking like a tool left unused.
+
+### …and composing the slot it reads when it is asked
+
+`compose_prompt(active, "scope")` is the definition of ONE capability. Join the others the turn
+holds, then the facts, in that order:
+
+```python
+from cogno_persona import (FactsWording, ScopeTextDir, compose_definition, contribution_record,
+                           digest_record, render, render_tenant_facts, scope_with_the_facts,
+                           split_contributions)
+from cogno_persona.scope_compose import (SCOPE_BASE_KEY, SCOPE_CONTRIBUTIONS_KEY,
+                                         SCOPE_DROPPED_KEY, SCOPE_PROMPT_KEY)
+
+SKILL_SCOPES = ScopeTextDir(PACKAGE / "prompts" / "scope")                    # <id>.txt
+MODULE_SCOPES = ScopeTextDir(VERTICALS, "{id}/prompts/scope.txt")             # one per package
+
+found = [MODULE_SCOPES.contribution(m) for m in active.allowed_modules]
+found += [SKILL_SCOPES.contribution(s) for s in skills_offered_this_turn]
+safe = {key: guard(str(value)) for key, value in ctx.items()}                 # YOUR prompt guard
+found = [c.rendered(render(c.text, safe)) for c in found if c]                # placeholders first
+kept, dropped = split_contributions(scope_prompt, found)
+
+meta[SCOPE_BASE_KEY] = digest_record(scope_prompt, digest=digest)
+meta[SCOPE_CONTRIBUTIONS_KEY] = contribution_record(kept, digest=digest)
+meta[SCOPE_DROPPED_KEY] = contribution_record(dropped, digest=digest)
+scope_prompt = compose_definition(scope_prompt, [c.text for c in kept],
+                                  union_rule=UNION_RULE, mark=MARK)
+scope_prompt = scope_with_the_facts(
+    scope_prompt, render_tenant_facts(corpus_name, titles, catalog_names, wording=FACTS,
+                                      sanitize=guard))
+meta[SCOPE_PROMPT_KEY] = digest_record(scope_prompt, digest=digest)           # after the LAST step
+```
+
+- `UNION_RULE`, `MARK` and `FACTS` are prompt text: write them, and measure them on the model that
+  reads them. If the stage that receives this slot looks for a heading, use that heading as
+  `FactsWording.header`.
+- The corpus name, titles, headings and item names are the tenant's text, and `sanitize` is required:
+  the renderer passes each through it, on one line and before the ceilings. The library ships no guard
+  of its own. Pass the function that neutralises your prompt's markers in any other third-party text
+  (a host on `cogno_anima` passes its prompt guard), and give `facts_section_count` the same one.
+  `lambda text: text` renders them as they came; use it only for text already sanitized.
+- An empty `scope_prompt` means the guard was skipped. Every step here leaves it empty.
 
 ## 3b. Appending capabilities to the execution prompt
 
@@ -149,6 +245,25 @@ Pin a version per request (`load_persona(dir, version="v1")`,
 `FilePersonaStore(root, version="v1")`) and introspect with `list_versions` /
 `current_version`.
 
+### Which prompt was this deployment running?
+
+If your turns carry a digest per prompt layer, keep the TEMPLATE behind each digest. Digest and
+store the slot text with the tenant's configuration filled in and the contact placeholders left
+literal, never what the model received:
+
+```python
+from cogno_persona import PROMPT_PROVENANCE, TemplateRecorder, prompt_provenance
+
+recorder = TemplateRecorder(your_prompt_template_store)             # one per process
+await recorder.remember_all(tenant_id, {layer: (digest(t), t) for layer, t in templates.items()})
+trace[PROMPT_PROVENANCE] = prompt_provenance(digests, system_prompt)
+```
+
+Your adapter calls `check_addressed(layer, sha, text, digest=digest)` before it writes and keeps
+two rules: the text, the layer and `first_seen` are the first sighting's, and `last_seen` only
+moves forward. Use one digest function everywhere — a label two layers compute differently
+compares nothing.
+
 ## 5. The binding is by name (persona ≠ praxis)
 
 `allowed_modules` is an opaque list of **names** (e.g. `["veterinary"]`). cogno-persona
@@ -186,6 +301,9 @@ wrong layer saying no.
 - **Tool execution / MCP / RBAC** — that is praxis + the EGO dispatcher.
 - **The capability TABLE** — the engine assembles blocks; which capabilities exist,
   what they say and which gates they ride are yours.
+- **Your names, your vocabulary, your sentences** — the name map a request is read against, the
+  stems and skill names of the scope lexicon, the words of the scope composition, and every
+  fixed reply.
 - **Channel brevity, language pins, correction feedback, UI manuals** — append to
   the composed prompts yourself.
 - **Reading env / `COGNO_*` vars** — pass values via `context=` / constructor args.
