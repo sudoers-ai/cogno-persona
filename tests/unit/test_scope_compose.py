@@ -142,12 +142,22 @@ def test_the_record_names_and_measures_and_never_quotes():
     assert digest_record(None, digest=lambda t: "") == {"sha": "", "chars": 0}    # type: ignore[arg-type]
 
 
-def test_the_keys_of_the_record_are_distinct():
-    keys = [v for k, v in vars(scope_compose).items() if k.startswith("SCOPE_") and k.endswith("_KEY")]
-    assert len(keys) == len(set(keys)) == 7
+def test_the_keys_of_the_record_are_a_contract_with_whoever_reads_a_stored_trace():
+    assert {k: v for k, v in vars(scope_compose).items()
+            if k.startswith("SCOPE_") and k.endswith("_KEY")} == {
+        "SCOPE_COMPOSED_KEY": "_scope_composed", "SCOPE_FACTS_KEY": "_scope_facts_titles",
+        "SCOPE_SECTIONS_KEY": "_scope_facts_sections",
+        "SCOPE_CONTRIBUTIONS_KEY": "_scope_contribution_ids",
+        "SCOPE_DROPPED_KEY": "_scope_dropped_ids", "SCOPE_BASE_KEY": "_scope_base",
+        "SCOPE_PROMPT_KEY": "_scope_prompt_final"}
 
 
 # ── the facts: the ceilings ──────────────────────────────────────────────────────────────
+
+def test_the_ceilings_are_these_because_moving_one_moves_a_prompt():
+    assert (MAX_TITLES, MAX_TITLE_CHARS, MAX_SECTION_CHARS, MAX_SECTIONS_PER_DOCUMENT,
+            MAX_SECTIONS_TOTAL_CHARS) == (20, 90, 60, 12, 1200)
+
 
 def test_a_title_may_come_alone_or_with_its_sections():
     assert tenant_facts_rows(["  Price \n list ", ("Syllabus", ["Week 1", " Week  1 ", "", None, "Week 2"]),
