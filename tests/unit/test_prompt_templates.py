@@ -141,12 +141,13 @@ async def test_no_window_means_every_turn_writes(store):
     assert await rec.remember_all("acme", TEMPLATES, now=T0) == 4
 
 
-async def test_an_empty_layer_or_an_empty_tenant_writes_nothing(store):
+async def test_an_empty_layer_or_an_empty_tenant_writes_nothing(store, caplog):
     rec = TemplateRecorder(store, now=Clock())
     assert await rec.remember_all("", TEMPLATES) == 0
     assert await rec.remember_all("acme", {"scope": ("", "x"), "judge": (sha("x"), ""),
                                            "ego": TEMPLATES["ego"]}) == 1
     assert [r.layer for r in await store.list("acme")] == ["ego"]
+    assert caplog.records == []                                           # skipped, never a failure
 
 
 async def test_the_throttle_forgets_the_oldest_key_and_never_grows_past_its_bound(store):
@@ -154,8 +155,11 @@ async def test_the_throttle_forgets_the_oldest_key_and_never_grows_past_its_boun
     one, two, three = ({"ego": (sha(t), t)} for t in ("one", "two", "three"))
     for turn in (one, two, three):
         assert await rec.remember_all("acme", turn, now=T0) == 1
-    assert await rec.remember_all("acme", three, now=T0) == 0             # still remembered
+    assert await rec.remember_all("acme", two, now=T0) == 0               # still remembered
+    assert await rec.remember_all("acme", three, now=T0) == 0
     assert await rec.remember_all("acme", one, now=T0) == 1               # forgotten, written again
+    tiny = TemplateRecorder(store, now=Clock(), max_keys=0)               # clamped to ONE key
+    assert [await tiny.remember_all("acme", t, now=T0) for t in (one, one, two, one)] == [1, 0, 1, 1]
 
 
 async def test_a_failing_store_costs_a_log_line_never_the_turn_and_is_retried(caplog):
