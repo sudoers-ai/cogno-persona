@@ -27,6 +27,12 @@
   carries no label. The digest is a parameter: it must be the function that labelled the turn.
   New event `prompt_template_remember_failed` (WARNING), with the exception's class and never its
   text.
+- **`cogno_persona.scope_lexicon` — whether a message speaks a vocabulary the persona owns.**
+  `ScopeLexicon` answers, without a model, whether the relevance guard may be skipped
+  (`skip_scope_for_domain`, with a tolerance for two kinds of typo; `skip_scope_for_skill`),
+  whether a match is strong enough to name a persona to the contact (`offer_grade_match`) and
+  whether anything the turn can reach serves the request (`in_reach_of_this_turn`). The stems, the
+  ambiguous words, the anchor, the catalogue and the accent fold are parameters.
 
 ## 0.1.2 — 2026-12-15
 

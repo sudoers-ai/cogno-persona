@@ -77,6 +77,7 @@ from cogno_persona.prompt_templates import (
     prompt_provenance,
 )
 from cogno_persona.routing import ActiveAsk, PersonaRequests, PersonaRouter
+from cogno_persona.scope_lexicon import NAME_STOPWORDS, ScopeLexicon, typo_hit
 from cogno_persona.selector import PersonaSelector, Reranker, cosine
 from cogno_persona.skills import (
     CORE_SCOPE,
@@ -116,6 +117,10 @@ __all__ = [
     "PromptStore",
     "InMemoryPromptStore",
     "FilePromptStore",
+    # scope lexicon (the matching; the VOCABULARY is the host's)
+    "ScopeLexicon",
+    "NAME_STOPWORDS",
+    "typo_hit",
     # prompt templates (the text behind a digest; the digest function is the host's)
     "PROMPT_LAYERS",
     "PROMPT_PROVENANCE",

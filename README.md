@@ -289,6 +289,31 @@ await store.remember("acme", "ego", digest(template), "another text")   # ValueE
 `prompt_provenance(digests, system_prompt)` says why a turn carries no label at all — an override
 replaced the persona's prompts, or there was nothing to stamp. Two different silences.
 
+### 12. `scope_lexicon` — is this message about something the persona owns?
+
+A guard that reads one message with no context refuses what it cannot place. Before you ask a
+model, ask your own vocabulary:
+
+```python
+from cogno_persona import ScopeLexicon, SkillInfo
+
+lexicon = ScopeLexicon(
+    fold=your_accent_fold,
+    patterns={"ledger": ("lancament", "saldo", "saida")},      # stems per module, folded
+    weak_terms={"ledger": ("saida",)},                         # also an ordinary word: "exit"
+    anchor=r"r\$|\breais\b",                                   # what makes a weak hit a real one
+    catalog=[SkillInfo(id="list_magazine", name="Listar Revista")])
+
+lexicon.skip_scope_for_domain("apaga o lançamento da padaria", ["ledger"])   # True → skip the guard
+lexicon.offer_grade_match("a saída do prédio é ali", ["ledger"])              # False → offer nobody
+lexicon.in_reach_of_this_turn("que revista eu leio primeiro?", modules=["ledger"],
+                              surface_skills=[], offered_tools=["list_magazine"])   # True
+```
+
+The error to avoid is the false BLOCK, so a skip matches stems and forgives two typos (a missing
+inner letter, two swapped ones), while an offer that names a persona to the contact does neither.
+`typo_hit` is public so you can sweep your own corpus before you add a stem.
+
 ## Design
 
 | Principle | How |

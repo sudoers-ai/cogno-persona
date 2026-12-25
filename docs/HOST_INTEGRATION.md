@@ -125,6 +125,29 @@ await superego.evaluate(ctx_obj, backend, limits_prompt=limits_prompt)
 await superego.voice(ctx_obj, backend, voice_prompt=voice_prompt)
 ```
 
+## 3a. Skipping the relevance guard on the persona's own vocabulary
+
+The guard is a cost gate that reads one message out of context, and its expensive mistake is
+refusing a customer. `ScopeLexicon` decides the easy cases before it, over tables you own:
+
+```python
+from cogno_persona import ScopeLexicon
+
+LEXICON = ScopeLexicon(fold=fold, patterns=STEMS, weak_terms=AMBIGUOUS, anchor=MONEY,
+                       catalog=SKILLS_CATALOG)
+
+if (LEXICON.skip_scope_for_domain(user_text, active.allowed_modules)
+        or LEXICON.skip_scope_for_skill(user_text, skills_offered_this_turn)):
+    scope_prompt = ""                                   # in scope: the guard is not asked
+```
+
+- Write the stems the way `fold` leaves the text (lower-case, no accents). Before adding one, run
+  `typo_hit` and an exact search over messages you already have: a stem that is also a common word
+  belongs in `weak_terms`.
+- A skill's vocabulary is its catalogue NAME, so name skills in the language your contacts write.
+- `in_reach_of_this_turn` is the same tables read for their *no*: hand its `False` to whatever
+  judges the reply, and "I can't do that" stops looking like a tool left unused.
+
 ## 3b. Appending capabilities to the execution prompt
 
 The execution prompt says *who the agent is*; a **capability** block says *what it may

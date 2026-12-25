@@ -24,6 +24,6 @@ This library follows the Cogno house rule: **libraries emit, the host configures
 - `cogno_persona.prompt_templates` — WARNING `event=prompt_template_remember_failed`
   (`tenant`, `layer`, `sha`, `error` = the exception's class). The exception's TEXT is left
   out on purpose: a database error quotes the row it refused, and here that row is the prompt.
-- `cogno_persona.{types,store,selector,compose,prompt_files,routing}` — nothing.
+- `cogno_persona.{types,store,selector,compose,prompt_files,routing,scope_lexicon}` — nothing.
 
 Prompt **bodies** are never logged (only file names / version labels / counts).
