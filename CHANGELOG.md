@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Security
+
+- **A line names an error by its class, never by its text.** `event=frontmatter_parse_failed` and
+  `event=meta_parse_failed` carried the text of the exception they caught, and a parser's error
+  quotes what it could not read. `error=` is now the exception's class name, as
+  `prompt_template_remember_failed` already had it. A test reads every log call and every `raise` of
+  the package from its source. It follows an exception into a helper that logs its argument, and
+  knows a logger by its other names.
+
 ### Added
 
 - **`cogno_persona.prompt_files` — an editable store of prompt files, by category.** The
