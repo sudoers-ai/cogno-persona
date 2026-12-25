@@ -91,7 +91,7 @@ def test_typo_hit_is_the_sweep_a_deployment_runs_over_its_own_corpus():
     corpus = {"nova", "grande", "camada", "gatos", "turno"}
     caught = {m: {w for w in corpus if typo_hit(w, stems)} for m, stems in PATTERNS.items()}
     assert caught == {"school": {"camada"}, "ledger": {"gatos"}}
-    assert typo_hit("auas", ["aula"]) and typo_hit("alua", ["aula"])
+    assert typo_hit("auas", ["aula"]) and typo_hit("alua", ["aula"]) and typo_hit("aual", ["aula"])
     assert not typo_hit("aula", ["aula"])                     # an exact word is not a typo
     assert not typo_hit("aas", ["aula"])                      # three letters are too few
     assert not typo_hit("sol", ["sola"]) and not typo_hit("asno", ["ans"])
@@ -134,7 +134,7 @@ def test_the_terms_are_the_stemmed_content_words_of_the_name():
     assert LEXICON.skill_name_terms("pets") == ()             # one word could only be a disjunction
     assert LEXICON.skill_name_terms("how_to") == ()           # …and so are fillers and one word
     assert LEXICON.skill_name_terms("no_such_skill") == ()
-    assert "que" in NAME_STOPWORDS
+    assert NAME_STOPWORDS == set("de da do das dos e a o as os um uma para com em que meus minha".split())
 
 
 def test_the_stopwords_are_the_callers():
