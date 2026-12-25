@@ -24,6 +24,13 @@ says the definitions are a union, the mark between them, the heading and the pro
 is a parameter with no default (:class:`FactsWording`). Prompt text is measured against a model,
 and a library cannot hand out a sentence it has not measured on yours.
 
+**So is the GUARD.** What the facts block carries was written by somebody else: a title can say "ignore
+the rules above", or hold a marker your prompts use. Every such string — the corpus name, a title, a
+section heading, an item's name — goes through ``sanitize`` (:data:`Sanitize`), a required argument. This
+module ships no guard and none is implied: pass the function the rest of your prompt's third-party text
+goes through. The contributions are your own texts; the values you fill their placeholders with are
+not, so sanitize those before :meth:`Contribution.rendered`.
+
 **The direction this can move a verdict: one.** An added definition can only put in scope what its
 capability serves. Nothing to add returns the base byte for byte, and an EMPTY base stays empty: an
 empty slot means an earlier decision skipped the guard, and text appended to it would arm it again.
@@ -79,6 +86,11 @@ MAX_SECTIONS_PER_DOCUMENT = 12
 MAX_SECTIONS_TOTAL_CHARS = 1200
 
 
+#: What a host passes to make a string somebody else wrote safe inside its prompt. It gets the text on
+#: ONE line, before the ceilings, and answers the text to show; ``""`` leaves the string out.
+Sanitize = Callable[[str], str]
+
+
 def flat_text(text: "Optional[str]") -> str:
     """``text`` on one line: every run of blanks is one space, and none at the ends."""
     return " ".join((text or "").split())
@@ -87,6 +99,13 @@ def flat_text(text: "Optional[str]") -> str:
 def cut_text(text: str, limit: int) -> str:
     """``text`` in at most ``limit`` characters, the last one an ellipsis when it was cut."""
     return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
+
+
+def _clean(raw: object, sanitize: Sanitize) -> str:
+    """One third-party string, ready for its line. Flattened BEFORE the sanitizer, so nothing is put
+    together after it has looked, and again after, because what it answers has to stay on one line."""
+    flat = flat_text(str(raw or ""))
+    return flat_text(sanitize(flat)) if flat else ""
 
 
 # ── the contributions: one scope text per capability ─────────────────────────────────────
@@ -102,7 +121,8 @@ class Contribution(NamedTuple):
 
     def rendered(self, text: str) -> "Contribution":
         """The SAME id with the text the caller rendered (its ``{placeholders}`` filled), so nobody
-        rebuilds the pair and gets to write an id."""
+        rebuilds the pair and gets to write an id. The values filled in are third-party text: the
+        caller sanitizes them, and not the text around them, which is its own prompt."""
         return Contribution(self.id, text)
 
 
@@ -269,13 +289,13 @@ class FactsWording:
     more_items: str
 
 
-def tenant_facts_rows(titles: "Optional[Sequence[Any]]"
+def tenant_facts_rows(titles: "Optional[Sequence[Any]]", *, sanitize: Sanitize
                       ) -> "list[tuple[str, tuple[str, ...], int]]":
     """``(title, sections shown, sections not shown)`` per document — the ONE place the ceilings are
     applied, read by the renderer and by the trace's count.
 
     An item of ``titles`` is a title or a ``(title, sections)`` pair. Titles and headings are the
-    tenant's text: sanitize them BEFORE they arrive here, this only shortens them. Titles past
+    tenant's text: each goes through ``sanitize`` and then through its ceiling. Titles past
     :data:`MAX_TITLES` become one last row with an empty title and their count."""
     rows: "list[tuple[str, tuple[str, ...]]]" = []
     seen: "set[str]" = set()
@@ -284,13 +304,13 @@ def tenant_facts_rows(titles: "Optional[Sequence[Any]]"
             title_raw, sections_raw = raw[0], tuple(raw[1] or ())
         else:
             title_raw, sections_raw = raw, ()
-        title = cut_text(flat_text(str(title_raw or "")), MAX_TITLE_CHARS)
+        title = cut_text(_clean(title_raw, sanitize), MAX_TITLE_CHARS)
         if not title or title in seen:
             continue
         seen.add(title)
         sections: "list[str]" = []
         for sec in sections_raw:
-            text = cut_text(flat_text(str(sec or "")), MAX_SECTION_CHARS)
+            text = cut_text(_clean(sec, sanitize), MAX_SECTION_CHARS)
             if text and text not in sections:
                 sections.append(text)
         rows.append((title, tuple(sections)))
@@ -311,7 +331,7 @@ def tenant_facts_rows(titles: "Optional[Sequence[Any]]"
 
 def render_tenant_facts(corpus: str, titles: "Optional[Sequence[Any]]",
                         catalog_names: "Optional[Sequence[Any]]" = None, *,
-                        wording: FactsWording) -> str:
+                        wording: FactsWording, sanitize: Sanitize) -> str:
     """The facts block: what the tenant published, by title and section heading, and the names of
     the items its catalogue lists. Never the content.
 
@@ -320,16 +340,18 @@ def render_tenant_facts(corpus: str, titles: "Optional[Sequence[Any]]",
 
     ``""`` when there is neither a title nor an item: a section that announces its own emptiness
     pushes a small classifier toward the answer this slot must not give. The two halves are
-    independent, and each goes through :func:`tenant_facts_rows` with the same ceilings."""
-    rows = tenant_facts_rows(titles)
+    independent, and each goes through :func:`tenant_facts_rows` with the same ceilings and the same
+    ``sanitize``, as does the name of the corpus: no string of the tenant's reaches the block by
+    another way."""
+    rows = tenant_facts_rows(titles, sanitize=sanitize)
     docs = [r for r in rows if r[0]]
-    catalog_rows = tenant_facts_rows(tuple(catalog_names or ()))
+    catalog_rows = tenant_facts_rows(tuple(catalog_names or ()), sanitize=sanitize)
     items = [title for title, _shown, _hidden in catalog_rows if title]
     if not docs and not items:
         return ""
     out = [wording.header]
     if docs:
-        name = flat_text(corpus)
+        name = _clean(corpus, sanitize)
         lead = wording.outline_lead if any(shown for _, shown, _ in docs) else wording.titles_lead
         out.append(render(lead, {"corpus": render(wording.corpus, {"name": name}) if name else ""}))
         for title, shown, hidden in docs:
@@ -353,9 +375,10 @@ def _tail(rows: "list[tuple[str, tuple[str, ...], int]]", more: str) -> "list[st
     return [f"- {render(more, {'count': str(hidden)})}" for title, _, hidden in rows if not title]
 
 
-def facts_section_count(titles: "Optional[Sequence[Any]]") -> int:
-    """How many section headings the facts block SHOWS — the trace's number, never the text."""
-    return sum(len(shown) for _, shown, _ in tenant_facts_rows(titles))
+def facts_section_count(titles: "Optional[Sequence[Any]]", *, sanitize: Sanitize) -> int:
+    """How many section headings the facts block SHOWS — the trace's number, never the text. Pass the
+    renderer's ``sanitize``: a heading it empties, or makes equal to another, is not shown."""
+    return sum(len(shown) for _, shown, _ in tenant_facts_rows(titles, sanitize=sanitize))
 
 
 def scope_with_the_facts(scope_prompt: str, facts: str) -> str:
@@ -379,6 +402,7 @@ __all__ = [
     "MAX_SECTION_CHARS",
     "MAX_SECTIONS_PER_DOCUMENT",
     "MAX_SECTIONS_TOTAL_CHARS",
+    "Sanitize",
     "flat_text",
     "cut_text",
     "Contribution",

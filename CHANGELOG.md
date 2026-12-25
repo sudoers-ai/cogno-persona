@@ -40,7 +40,8 @@
   the tenant published (titles, section headings, catalogue items, each with a ceiling and a count
   of what was left out). `contribution_record` and `digest_record` put ids, lengths and digests in
   a trace, never the text. Every sentence a model reads (`union_rule`, `mark`, `FactsWording`) is
-  a parameter with no default, and so is the digest.
+  a parameter with no default, and so are the digest and `sanitize`, the host's prompt guard, which
+  every string of the tenant's goes through before it reaches the block.
 
 ## 0.1.2 — 2026-12-15
 

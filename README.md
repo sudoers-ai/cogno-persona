@@ -329,11 +329,14 @@ found = [c for c in map(scopes.contribution, held_this_turn) if c]
 kept, dropped = split_contributions(base, found)               # what adds something to the base
 scope = compose_definition(base, [c.text for c in kept], union_rule=UNION_RULE, mark=MARK)
 scope = scope_with_the_facts(scope, render_tenant_facts("Handbook", ["Price list", "Syllabus"],
-                                                        wording=FACTS_WORDING))
+                                                        wording=FACTS_WORDING,
+                                                        sanitize=your_prompt_guard))
 trace["scope"] = contribution_record(kept, digest=digest)      # ids, lengths, digests — no text
 ```
 
 Every sentence the guard reads is yours: `union_rule`, `mark` and `FactsWording` have no default.
+A title, a heading or an item's name is not: somebody else wrote it, so each goes through `sanitize`,
+a required argument. The library ships no prompt guard; pass the one your prompts already use.
 Nothing to add returns the base byte for byte, and an empty base stays empty, so a guard an
 earlier decision skipped is never armed again.
 

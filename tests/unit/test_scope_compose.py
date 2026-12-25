@@ -155,6 +155,19 @@ def test_the_keys_of_the_record_are_a_contract_with_whoever_reads_a_stored_trace
         "SCOPE_PROMPT_KEY": "_scope_prompt_final"}
 
 
+def as_it_is(text: str) -> str:
+    """The identity: what these tests pin is where each byte lands."""
+    return text
+
+
+def rows_of(titles):
+    return tenant_facts_rows(titles, sanitize=as_it_is)
+
+
+def count_of(titles) -> int:
+    return facts_section_count(titles, sanitize=as_it_is)
+
+
 # ── the facts: the ceilings ──────────────────────────────────────────────────────────────
 
 def test_the_ceilings_are_these_because_moving_one_moves_a_prompt():
@@ -163,15 +176,15 @@ def test_the_ceilings_are_these_because_moving_one_moves_a_prompt():
 
 
 def test_a_title_may_come_alone_or_with_its_sections():
-    assert tenant_facts_rows(["  Price \n list ", ("Syllabus", ["Week 1", " Week  1 ", "", None, "Week 2"]),
+    assert rows_of(["  Price \n list ", ("Syllabus", ["Week 1", " Week  1 ", "", None, "Week 2"]),
                               ("Bare", None), ["Listed", ["One"]], "Price list", "", None, 7]) == [
         ("Price list", (), 0), ("Syllabus", ("Week 1", "Week 2"), 0), ("Bare", (), 0),
         ("Listed", ("One",), 0), ("7", (), 0)]
-    assert tenant_facts_rows(None) == []
+    assert rows_of(None) == []
 
 
 def test_long_titles_and_headings_are_cut():
-    (title, sections, _), = tenant_facts_rows([("t" * 200, ["s" * 200])])
+    (title, sections, _), = rows_of([("t" * 200, ["s" * 200])])
     assert title == "t" * (MAX_TITLE_CHARS - 1) + "…"
     assert sections == ("s" * (MAX_SECTION_CHARS - 1) + "…",)
     assert cut_text("abc", 3) == "abc" and cut_text("ab cd", 4) == "ab…"
@@ -179,26 +192,26 @@ def test_long_titles_and_headings_are_cut():
 
 
 def test_what_does_not_fit_is_counted_per_document_and_over_the_block():
-    many = tenant_facts_rows([("One", [f"s{i}" for i in range(MAX_SECTIONS_PER_DOCUMENT + 3)])])
+    many = rows_of([("One", [f"s{i}" for i in range(MAX_SECTIONS_PER_DOCUMENT + 3)])])
     assert len(many[0][1]) == MAX_SECTIONS_PER_DOCUMENT and many[0][2] == 3
 
     heading = "h" * (MAX_SECTION_CHARS - 2)
     docs = [(f"D{d}", [f"{heading}{i:02d}" for i in range(MAX_SECTIONS_PER_DOCUMENT)]) for d in range(3)]
-    rows = tenant_facts_rows(docs)
+    rows = rows_of(docs)
     assert sum(len(s) for _, shown, _ in rows for s in shown) == MAX_SECTIONS_TOTAL_CHARS
     assert [(len(shown), hidden) for _, shown, hidden in rows] == [(12, 0), (8, 4), (0, 12)]
-    assert facts_section_count(docs) == 20
+    assert count_of(docs) == 20
 
     titles = [f"T{i}" for i in range(MAX_TITLES + 2)]
-    rows = tenant_facts_rows(titles)
+    rows = rows_of(titles)
     assert len(rows) == MAX_TITLES + 1 and rows[-1] == ("", (), 2)
-    assert tenant_facts_rows(titles[:MAX_TITLES])[-1] == (f"T{MAX_TITLES - 1}", (), 0)
+    assert rows_of(titles[:MAX_TITLES])[-1] == (f"T{MAX_TITLES - 1}", (), 0)
 
 
 # ── the facts: the rendered bytes ────────────────────────────────────────────────────────
 
 def facts(*args) -> str:
-    return render_tenant_facts(*args, wording=WORDS)
+    return render_tenant_facts(*args, wording=WORDS, sanitize=as_it_is)
 
 
 def test_titles_alone():
@@ -230,6 +243,57 @@ def test_the_tenants_text_is_never_read_as_a_template():
     out = facts("{name} {corpus} \\1", ["{count}", ("{corpus}", ["{count}"])], ["{count}"])
     assert out == ("# FACTS\nDOCS of <{name} {corpus} \\1>, outline.\n- {count}\n"
                    '- {corpus} :: "{count}"\nITEMS {json}\n- {count}')
+
+
+MARK = "[[CALL"
+
+
+def guard(text: str) -> str:
+    """A host's guard, in small: the marker its prompts use never survives it."""
+    return text.replace(MARK, "[call")
+
+
+def test_no_string_of_the_tenant_reaches_the_block_without_the_guard():
+    """Every slot, each with the marker whole, split over two lines and twice; and the pair: without the
+    guard the marker is in the block as many times as it was given."""
+    def said(n: int) -> str:
+        return f"T{n} {MARK} x]] and [[CALL\ny]] {MARK}z"
+    given = (said(0), [said(1), (said(2), [said(3), said(4)]), said(5) + "t" * 200], [said(6), said(7)])
+    bare = render_tenant_facts(*given, wording=WORDS, sanitize=as_it_is)
+    assert bare.count(MARK) == 3 * 8
+    out = render_tenant_facts(*given, wording=WORDS, sanitize=guard)
+    assert MARK not in out and out.count("[call") == 3 * 8
+    assert all(f"T{n} " in out for n in range(8)) and out.count("\n") == bare.count("\n")
+
+
+def test_a_marker_split_over_lines_is_put_together_before_the_guard_looks_and_never_after():
+    seen: "list[str]" = []
+
+    def looking(text: str) -> str:
+        seen.append(text)
+        return text.replace("[[ CALL", "\n\n")
+    out = render_tenant_facts("a  [[\n CALL", ["b [[\tCALL c"], [7, None, " "], wording=WORDS,
+                              sanitize=looking)
+    assert set(seen) == {"a [[ CALL", "b [[ CALL c", "7"}, "flat, and never asked about nothing"
+    assert out == "# FACTS\nDOCS of <a>, titles.\n- b c\nITEMS {json}\n- 7"
+
+
+def test_the_ceilings_and_the_counts_are_over_what_the_guard_answers():
+    def longer(text: str) -> str:
+        return "" if text == "gone" else text * 40 if text == "long" else "same"
+    docs = [("gone", ["One"]), ("long", ["long", "Two", "Three", "gone"])]
+    (row,) = tenant_facts_rows(docs, sanitize=longer)
+    assert len(row[0]) == MAX_TITLE_CHARS and [len(s) for s in row[1]] == [MAX_SECTION_CHARS, 4]
+    assert row[2] == 0 and facts_section_count(docs, sanitize=longer) == 2
+    assert facts_section_count(docs, sanitize=as_it_is) == 5
+
+
+def test_there_is_no_way_to_render_the_facts_without_saying_what_guards_them():
+    for call in (lambda: render_tenant_facts("", ["x"], wording=WORDS),       # type: ignore[call-arg]
+                 lambda: tenant_facts_rows(["x"]),                            # type: ignore[call-arg]
+                 lambda: facts_section_count(["x"])):                         # type: ignore[call-arg]
+        with pytest.raises(TypeError, match="sanitize"):
+            call()
 
 
 @pytest.mark.parametrize("titles, items", [(None, None), ([], []), (["", None], [" "])])

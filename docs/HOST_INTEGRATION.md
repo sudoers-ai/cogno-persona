@@ -165,7 +165,8 @@ MODULE_SCOPES = ScopeTextDir(VERTICALS, "{id}/prompts/scope.txt")             # 
 
 found = [MODULE_SCOPES.contribution(m) for m in active.allowed_modules]
 found += [SKILL_SCOPES.contribution(s) for s in skills_offered_this_turn]
-found = [c.rendered(render(c.text, ctx)) for c in found if c]                 # placeholders first
+safe = {key: guard(str(value)) for key, value in ctx.items()}                 # YOUR prompt guard
+found = [c.rendered(render(c.text, safe)) for c in found if c]                # placeholders first
 kept, dropped = split_contributions(scope_prompt, found)
 
 meta[SCOPE_BASE_KEY] = digest_record(scope_prompt, digest=digest)
@@ -174,15 +175,19 @@ meta[SCOPE_DROPPED_KEY] = contribution_record(dropped, digest=digest)
 scope_prompt = compose_definition(scope_prompt, [c.text for c in kept],
                                   union_rule=UNION_RULE, mark=MARK)
 scope_prompt = scope_with_the_facts(
-    scope_prompt, render_tenant_facts(corpus_name, safe_titles, catalog_names, wording=FACTS))
+    scope_prompt, render_tenant_facts(corpus_name, titles, catalog_names, wording=FACTS,
+                                      sanitize=guard))
 meta[SCOPE_PROMPT_KEY] = digest_record(scope_prompt, digest=digest)           # after the LAST step
 ```
 
 - `UNION_RULE`, `MARK` and `FACTS` are prompt text: write them, and measure them on the model that
   reads them. If the stage that receives this slot looks for a heading, use that heading as
   `FactsWording.header`.
-- Titles, headings and item names are the tenant's text. Sanitize them first; the renderer only
-  shortens and counts.
+- The corpus name, titles, headings and item names are the tenant's text, and `sanitize` is required:
+  the renderer passes each through it, on one line and before the ceilings. The library ships no guard
+  of its own. Pass the function that neutralises your prompt's markers in any other third-party text
+  (a host on `cogno_anima` passes its prompt guard), and give `facts_section_count` the same one.
+  `lambda text: text` renders them as they came; use it only for text already sanitized.
 - An empty `scope_prompt` means the guard was skipped. Every step here leaves it empty.
 
 ## 3b. Appending capabilities to the execution prompt
