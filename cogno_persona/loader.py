@@ -59,8 +59,9 @@ def parse_frontmatter(text: str) -> Tuple[dict, str]:
             frontmatter = yaml.safe_load(parts[0][4:])
             if isinstance(frontmatter, dict):
                 return frontmatter, parts[1]
-        except Exception as exc:  # pragma: no cover - exercised only with bad/empty yaml
-            log.warning("event=frontmatter_parse_failed error=%s", exc)
+        except Exception as exc:  # noqa: BLE001 — a bad frontmatter must not lose the prompt
+            # The class, never the text: a YAML error quotes the lines it could not read.
+            log.warning("event=frontmatter_parse_failed error=%s", type(exc).__name__)
     return {}, text
 
 
@@ -101,7 +102,8 @@ def load_prompt(
                     log.warning("event=version_unknown version=%s available=%s",
                                 version, list(versions))
             except (json.JSONDecodeError, KeyError) as exc:
-                log.warning("event=meta_parse_failed file=%s error=%s", meta_file.name, exc)
+                log.warning("event=meta_parse_failed file=%s error=%s",
+                            meta_file.name, type(exc).__name__)
 
     if path.exists():
         return _clean_prompt(path.read_text(encoding="utf-8"))
