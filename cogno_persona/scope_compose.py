@@ -124,14 +124,18 @@ class ScopeTextDir:
         self._layout = layout
         self._read = lru_cache(maxsize=256)(self._load)
 
-    def _load(self, name: str) -> str:
+    def _path(self, name: str) -> "Optional[Path]":
+        """The file of ``name``, or ``None`` when there is none this directory may read: a link to a
+        file inside the root is that file, and one that leaves it is nothing."""
         # An id and never a path: it arrives from the turn's tool surface.
         if not name.replace("_", "").isalnum():
-            return ""
+            return None
         path = (self._root / self._layout.replace("{id}", name)).resolve()
-        if self._root not in path.parents or not path.is_file():
-            return ""
-        return path.read_text(encoding="utf-8").strip()
+        return path if self._root in path.parents and path.is_file() else None
+
+    def _load(self, name: str) -> str:
+        path = self._path(name)
+        return path.read_text(encoding="utf-8").strip() if path else ""
 
     def text(self, capability_id: str) -> str:
         """The scope text of ``capability_id``, or ``""`` when it declared none."""
@@ -143,12 +147,13 @@ class ScopeTextDir:
         return Contribution((capability_id or "").strip(), text) if text else None
 
     def ids(self) -> "frozenset[str]":
-        """Every id this directory can put in a record — the files that are there. It is what makes
-        "the ids are a closed alphabet" something a test can check."""
+        """Every id this directory can put in a record — the files it would read, by the same check.
+        It is what makes "the ids are a closed alphabet" something a test can check."""
         before, after = self._layout.split("{id}")
         found = (p.relative_to(self._root).as_posix()
-                 for p in self._root.glob(before + "*" + after) if p.is_file())
-        return frozenset(rel[len(before):len(rel) - len(after)] for rel in found)
+                 for p in self._root.glob(before + "*" + after))
+        names = (rel[len(before):len(rel) - len(after)] for rel in found)
+        return frozenset(name for name in names if self._path(name))
 
 
 def split_contributions(

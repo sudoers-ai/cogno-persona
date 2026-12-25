@@ -51,6 +51,8 @@ def flat(tmp_path):
     (root / "folder.txt").mkdir()
     (tmp_path / "secret.txt").write_text("outside", encoding="utf-8")
     (root / "linked.txt").symlink_to(tmp_path / "secret.txt")
+    (root / "inside.txt").symlink_to(root / "beta_two.txt")
+    (root / "no-id.txt").write_text("a name no id can have", encoding="utf-8")
     return root
 
 
@@ -60,10 +62,11 @@ def test_a_flat_directory_gives_one_text_per_id(flat):
     assert texts.contribution(" beta_two ") == Contribution("beta_two", "Beta.")
     for absent in ("gamma", "blank", "folder", "notes", "", None):
         assert texts.text(absent) == "" and texts.contribution(absent) is None
-    assert texts.ids() == {"alpha", "beta_two", "blank", "linked"}
+    assert texts.text("inside") == "Beta."                     # a link that stays in the directory
+    assert texts.ids() == {"alpha", "beta_two", "blank", "inside"}
 
 
-@pytest.mark.parametrize("bad", ["../secret", "..", "/etc/hostname", "alpha.txt", "al*", "_", "linked"])
+@pytest.mark.parametrize("bad", ["../secret", "..", "/etc/hostname", "alpha.txt", "al*", "_", "linked", "no-id"])
 def test_an_id_is_never_a_path(flat, bad):
     assert ScopeTextDir(flat).text(bad) == ""
 

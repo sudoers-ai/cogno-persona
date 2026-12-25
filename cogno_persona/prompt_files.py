@@ -60,7 +60,9 @@ class InMemoryPromptStore:
 
 class FilePromptStore:
     """Reads/writes ``<root>/<category>/<filename>``. Path-traversal safe: a category or a
-    filename that resolves outside ``root`` is a ``ValueError``, on every operation.
+    filename that resolves outside ``root``, through a link too, is a ``ValueError`` on every
+    operation that names one, and is absent from the listing. A link to a file INSIDE the root is that
+    file.
 
     ``categories`` has no default: they are the directories :meth:`list_prompts` looks in, and a
     store that silently listed nothing would read as a deployment with no prompts. A category
@@ -81,9 +83,14 @@ class FilePromptStore:
         out: dict = {}
         for cat in self._categories:
             d = self._root / cat
-            files = sorted(d.glob("*.txt")) if d.is_dir() else []
-            out[cat] = [{"filename": f.name, "content": f.read_text(encoding="utf-8")}
-                        for f in files]
+            out[cat] = []
+            for f in sorted(d.glob("*.txt")) if d.is_dir() else []:
+                try:
+                    p = self._safe(cat, f.name)                # the check of the single read
+                except ValueError:
+                    continue
+                if p.is_file():
+                    out[cat].append({"filename": f.name, "content": p.read_text(encoding="utf-8")})
         return out
 
     async def get(self, category: str, filename: str) -> Optional[str]:

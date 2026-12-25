@@ -76,6 +76,29 @@ async def test_the_file_store_lists_only_its_categories_and_only_txt(tmp_path):
     assert (tmp_path / "alpha" / "a.txt").read_text(encoding="utf-8") == "x"
 
 
+async def test_a_link_is_listed_and_read_only_when_it_stays_inside_the_root(tmp_path):
+    """The listing and the single read answer the same thing about every name."""
+    root, outside = tmp_path / "prompts", tmp_path / "outside"
+    (root / "alpha").mkdir(parents=True)
+    outside.mkdir()
+    (outside / "secret.txt").write_text("not a prompt", encoding="utf-8")
+    store = FilePromptStore(root, ("alpha", "beta", "linked"))
+    await store.put("beta", "real.txt", "the text")
+    (root / "alpha" / "inside.txt").symlink_to(root / "beta" / "real.txt")
+    (root / "alpha" / "leaving.txt").symlink_to(outside / "secret.txt")
+    (root / "alpha" / "dangling.txt").symlink_to(root / "nowhere.txt")
+    (root / "alpha" / "folder.txt").mkdir()
+    (root / "linked").symlink_to(outside, target_is_directory=True)
+
+    assert await store.get("alpha", "inside.txt") == "the text"
+    for category, filename in (("alpha", "leaving.txt"), ("linked", "secret.txt")):
+        with pytest.raises(ValueError, match="escapes"):
+            await store.get(category, filename)
+    assert await store.list_prompts() == {
+        "alpha": [{"filename": "inside.txt", "content": "the text"}],
+        "beta": [{"filename": "real.txt", "content": "the text"}], "linked": []}
+
+
 @pytest.mark.parametrize("category,filename", [
     ("alpha", "../../outside.txt"),
     ("..", "outside.txt"),
