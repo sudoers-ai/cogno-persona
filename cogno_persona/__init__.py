@@ -65,6 +65,17 @@ from cogno_persona.loader import (
     parse_frontmatter,
 )
 from cogno_persona.prompt_files import FilePromptStore, InMemoryPromptStore, PromptStore
+from cogno_persona.prompt_templates import (
+    PROMPT_LAYERS,
+    PROMPT_PROVENANCE,
+    PROMPT_PROVENANCE_REASONS,
+    InMemoryPromptTemplateStore,
+    PromptTemplate,
+    PromptTemplateRef,
+    PromptTemplateStore,
+    TemplateRecorder,
+    prompt_provenance,
+)
 from cogno_persona.routing import ActiveAsk, PersonaRequests, PersonaRouter
 from cogno_persona.selector import PersonaSelector, Reranker, cosine
 from cogno_persona.skills import (
@@ -105,6 +116,16 @@ __all__ = [
     "PromptStore",
     "InMemoryPromptStore",
     "FilePromptStore",
+    # prompt templates (the text behind a digest; the digest function is the host's)
+    "PROMPT_LAYERS",
+    "PROMPT_PROVENANCE",
+    "PROMPT_PROVENANCE_REASONS",
+    "prompt_provenance",
+    "PromptTemplate",
+    "PromptTemplateRef",
+    "PromptTemplateStore",
+    "InMemoryPromptTemplateStore",
+    "TemplateRecorder",
     # store
     "PersonaStore",
     "InMemoryPersonaStore",

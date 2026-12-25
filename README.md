@@ -270,6 +270,25 @@ answering gets the fact (`ActiveAsk`), and the reply is yours to write.
 `PersonaSelector` and threads the active persona: `await router.route(text,
 current_persona_id=active, restrict_to=allowed)`.
 
+### 11. `prompt_templates` — the text behind a prompt's digest
+
+A trace that carries one digest per prompt layer says *whether* two replies ran the same prompt.
+This store says *which* prompt: the TEMPLATE, with the contact placeholders left literal, so a
+row stands for a configuration and holds nothing about a person.
+
+```python
+from cogno_persona import InMemoryPromptTemplateStore, TemplateRecorder
+
+store = InMemoryPromptTemplateStore(digest)          # the SAME function that labelled the turn
+recorder = TemplateRecorder(store)                   # best-effort, throttled per (tenant, digest)
+await recorder.remember_all("acme", {"ego": (digest(template), template)})
+(await store.get("acme", digest(template))).text     # the template, never the rendering
+await store.remember("acme", "ego", digest(template), "another text")   # ValueError
+```
+
+`prompt_provenance(digests, system_prompt)` says why a turn carries no label at all — an override
+replaced the persona's prompts, or there was nothing to stamp. Two different silences.
+
 ## Design
 
 | Principle | How |

@@ -20,6 +20,13 @@
   The request frames and the tables they are built from are Portuguese, English and Spanish
   language data; the name map, the accent fold and the negation-aware search are parameters.
   `PersonaRouter` keeps the candidates and the base around a `PersonaSelector`.
+- **`cogno_persona.prompt_templates` — the template behind a prompt's digest.** The
+  `PromptTemplateStore` port (tenant-scoped, content-addressed: `check_addressed` refuses a text
+  that is not the one behind its digest) with an in-memory adapter; `TemplateRecorder`, the
+  best-effort and throttled writer a host runs inside a turn; and `prompt_provenance`, why a turn
+  carries no label. The digest is a parameter: it must be the function that labelled the turn.
+  New event `prompt_template_remember_failed` (WARNING), with the exception's class and never its
+  text.
 
 ## 0.1.2 — 2026-12-15
 

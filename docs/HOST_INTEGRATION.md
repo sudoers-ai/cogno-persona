@@ -180,6 +180,25 @@ Pin a version per request (`load_persona(dir, version="v1")`,
 `FilePersonaStore(root, version="v1")`) and introspect with `list_versions` /
 `current_version`.
 
+### Which prompt was this deployment running?
+
+If your turns carry a digest per prompt layer, keep the TEMPLATE behind each digest. Digest and
+store the slot text with the tenant's configuration filled in and the contact placeholders left
+literal, never what the model received:
+
+```python
+from cogno_persona import PROMPT_PROVENANCE, TemplateRecorder, prompt_provenance
+
+recorder = TemplateRecorder(your_prompt_template_store)             # one per process
+await recorder.remember_all(tenant_id, {layer: (digest(t), t) for layer, t in templates.items()})
+trace[PROMPT_PROVENANCE] = prompt_provenance(digests, system_prompt)
+```
+
+Your adapter calls `check_addressed(layer, sha, text, digest=digest)` before it writes and keeps
+two rules: the text, the layer and `first_seen` are the first sighting's, and `last_seen` only
+moves forward. Use one digest function everywhere — a label two layers compute differently
+compares nothing.
+
 ## 5. The binding is by name (persona ≠ praxis)
 
 `allowed_modules` is an opaque list of **names** (e.g. `["veterinary"]`). cogno-persona

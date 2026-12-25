@@ -13,13 +13,17 @@ This library follows the Cogno house rule: **libraries emit, the host configures
   missing manifest; the host decides how to surface it.
 - **WARNING** — recoverable load issues: prompt file missing, a requested version
   not found / its file missing, a malformed `_meta.json`, or a frontmatter parse
-  failure. The loader degrades gracefully (default file / empty string).
+  failure. The loader degrades gracefully (default file / empty string). Also a prompt
+  template that could not be stored: the turn goes on, and the next one retries.
 - **INFO** — `event=prompt_versioned` when a non-default prompt version resolves.
 - **DEBUG** — none.
 
 ## What gets logged
 - `cogno_persona.loader` — INFO `event=prompt_versioned`; WARNING
   `event=prompt_missing|version_unknown|version_file_missing|meta_parse_failed|frontmatter_parse_failed`.
+- `cogno_persona.prompt_templates` — WARNING `event=prompt_template_remember_failed`
+  (`tenant`, `layer`, `sha`, `error` = the exception's class). The exception's TEXT is left
+  out on purpose: a database error quotes the row it refused, and here that row is the prompt.
 - `cogno_persona.{types,store,selector,compose,prompt_files,routing}` — nothing.
 
 Prompt **bodies** are never logged (only file names / version labels / counts).
