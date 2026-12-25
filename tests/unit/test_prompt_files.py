@@ -59,6 +59,13 @@ async def test_the_seed_is_copied_and_not_shared():
     assert seed == {"alpha": {"a.txt": "x"}}
 
 
+async def test_a_first_save_creates_the_root_and_the_category(tmp_path):
+    store = FilePromptStore(tmp_path / "not" / "there", CATEGORIES)
+    assert await store.list_prompts() == {"alpha": [], "beta": []}
+    await store.put("alpha", "a.txt", "x")
+    assert await store.get("alpha", "a.txt") == "x"
+
+
 async def test_the_file_store_lists_only_its_categories_and_only_txt(tmp_path):
     store = FilePromptStore(tmp_path, ("alpha",))
     await store.put("alpha", "a.txt", "x")
