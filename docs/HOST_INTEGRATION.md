@@ -148,6 +148,43 @@ if (LEXICON.skip_scope_for_domain(user_text, active.allowed_modules)
 - `in_reach_of_this_turn` is the same tables read for their *no*: hand its `False` to whatever
   judges the reply, and "I can't do that" stops looking like a tool left unused.
 
+### …and composing the slot it reads when it is asked
+
+`compose_prompt(active, "scope")` is the definition of ONE capability. Join the others the turn
+holds, then the facts, in that order:
+
+```python
+from cogno_persona import (FactsWording, ScopeTextDir, compose_definition, contribution_record,
+                           digest_record, render, render_tenant_facts, scope_with_the_facts,
+                           split_contributions)
+from cogno_persona.scope_compose import (SCOPE_BASE_KEY, SCOPE_CONTRIBUTIONS_KEY,
+                                         SCOPE_DROPPED_KEY, SCOPE_PROMPT_KEY)
+
+SKILL_SCOPES = ScopeTextDir(PACKAGE / "prompts" / "scope")                    # <id>.txt
+MODULE_SCOPES = ScopeTextDir(VERTICALS, "{id}/prompts/scope.txt")             # one per package
+
+found = [MODULE_SCOPES.contribution(m) for m in active.allowed_modules]
+found += [SKILL_SCOPES.contribution(s) for s in skills_offered_this_turn]
+found = [c.rendered(render(c.text, ctx)) for c in found if c]                 # placeholders first
+kept, dropped = split_contributions(scope_prompt, found)
+
+meta[SCOPE_BASE_KEY] = digest_record(scope_prompt, digest=digest)
+meta[SCOPE_CONTRIBUTIONS_KEY] = contribution_record(kept, digest=digest)
+meta[SCOPE_DROPPED_KEY] = contribution_record(dropped, digest=digest)
+scope_prompt = compose_definition(scope_prompt, [c.text for c in kept],
+                                  union_rule=UNION_RULE, mark=MARK)
+scope_prompt = scope_with_the_facts(
+    scope_prompt, render_tenant_facts(corpus_name, safe_titles, catalog_names, wording=FACTS))
+meta[SCOPE_PROMPT_KEY] = digest_record(scope_prompt, digest=digest)           # after the LAST step
+```
+
+- `UNION_RULE`, `MARK` and `FACTS` are prompt text: write them, and measure them on the model that
+  reads them. If the stage that receives this slot looks for a heading, use that heading as
+  `FactsWording.header`.
+- Titles, headings and item names are the tenant's text. Sanitize them first; the renderer only
+  shortens and counts.
+- An empty `scope_prompt` means the guard was skipped. Every step here leaves it empty.
+
 ## 3b. Appending capabilities to the execution prompt
 
 The execution prompt says *who the agent is*; a **capability** block says *what it may
@@ -259,6 +296,9 @@ wrong layer saying no.
 - **Tool execution / MCP / RBAC** — that is praxis + the EGO dispatcher.
 - **The capability TABLE** — the engine assembles blocks; which capabilities exist,
   what they say and which gates they ride are yours.
+- **Your names, your vocabulary, your sentences** — the name map a request is read against, the
+  stems and skill names of the scope lexicon, the words of the scope composition, and every
+  fixed reply.
 - **Channel brevity, language pins, correction feedback, UI manuals** — append to
   the composed prompts yourself.
 - **Reading env / `COGNO_*` vars** — pass values via `context=` / constructor args.

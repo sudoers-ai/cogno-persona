@@ -13,6 +13,14 @@ per-tenant enablement port and the persona↔skill binding port (again the mecha
 only — WHICH skills exist is the host's catalog), and ``config_keys``: configuration a
 persona DECLARES as typed name/value pairs, read BOTH by the model (a prompt block) and
 by the tools (by name) from ONE declaration — prose only ever had the first reader.
+
+Around that declaration, the decisions a host makes with it, each one a mechanism whose
+names, vocabulary and sentences arrive as parameters: ``routing`` (a persona asked for by
+name, and the router over the selector), ``scope_lexicon`` (does a message speak a
+vocabulary the persona owns), ``scope_compose`` (one scope definition out of everything a
+turn holds), ``prompt_files`` (the store behind a prompt editor) and ``prompt_templates``
+(the template behind a prompt's digest).
+
 The four prompt slots line up with the cogno-anima stage signatures — the
 host loads a persona and injects its prompts into the pipeline. This lib never
 executes anything: ``allowed_modules`` is just names the host resolves into tool
@@ -77,6 +85,17 @@ from cogno_persona.prompt_templates import (
     prompt_provenance,
 )
 from cogno_persona.routing import ActiveAsk, PersonaRequests, PersonaRouter
+from cogno_persona.scope_compose import (
+    Contribution,
+    FactsWording,
+    ScopeTextDir,
+    compose_definition,
+    contribution_record,
+    digest_record,
+    render_tenant_facts,
+    scope_with_the_facts,
+    split_contributions,
+)
 from cogno_persona.scope_lexicon import NAME_STOPWORDS, ScopeLexicon, typo_hit
 from cogno_persona.selector import PersonaSelector, Reranker, cosine
 from cogno_persona.skills import (
@@ -121,6 +140,16 @@ __all__ = [
     "ScopeLexicon",
     "NAME_STOPWORDS",
     "typo_hit",
+    # scope composition (the joining; every WORD the guard reads is the host's)
+    "Contribution",
+    "ScopeTextDir",
+    "split_contributions",
+    "compose_definition",
+    "FactsWording",
+    "render_tenant_facts",
+    "scope_with_the_facts",
+    "contribution_record",
+    "digest_record",
     # prompt templates (the text behind a digest; the digest function is the host's)
     "PROMPT_LAYERS",
     "PROMPT_PROVENANCE",

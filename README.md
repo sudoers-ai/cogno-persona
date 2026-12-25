@@ -314,6 +314,29 @@ The error to avoid is the false BLOCK, so a skip matches stems and forgives two 
 inner letter, two swapped ones), while an offer that names a persona to the contact does neither.
 `typo_hit` is public so you can sweep your own corpus before you add a stem.
 
+### 13. `scope_compose` — one scope definition out of everything the turn holds
+
+The guard reads one definition; a persona holds several capabilities. When the slot of one of
+them says "only this", the guard refuses what another could have served. The fix is not one more
+sentence — it is to give the guard all the definitions.
+
+```python
+from cogno_persona import (ScopeTextDir, compose_definition, contribution_record, render_tenant_facts,
+                           scope_with_the_facts, split_contributions)
+
+scopes = ScopeTextDir("prompts/scope")                         # <id>.txt per capability
+found = [c for c in map(scopes.contribution, held_this_turn) if c]
+kept, dropped = split_contributions(base, found)               # what adds something to the base
+scope = compose_definition(base, [c.text for c in kept], union_rule=UNION_RULE, mark=MARK)
+scope = scope_with_the_facts(scope, render_tenant_facts("Handbook", ["Price list", "Syllabus"],
+                                                        wording=FACTS_WORDING))
+trace["scope"] = contribution_record(kept, digest=digest)      # ids, lengths, digests — no text
+```
+
+Every sentence the guard reads is yours: `union_rule`, `mark` and `FactsWording` have no default.
+Nothing to add returns the base byte for byte, and an empty base stays empty, so a guard an
+earlier decision skipped is never armed again.
+
 ## Design
 
 | Principle | How |
@@ -323,9 +346,10 @@ inner letter, two swapped ones), while an offer that names a persona to the cont
 | Infra-agnostic | no CoreDB / channel / env; the host loads & injects |
 | Runtime-light | one dep (`pydantic`); `Embedder` is type-only from cogno-synapse |
 | Aligned to anima | the four slots match the stage signatures exactly |
-| Pure helpers | loader/selector/compose/capabilities have no I/O beyond reading prompt files; `prompt_files` is the one module that writes any |
+| Pure helpers | loader/selector/compose/capabilities have no I/O beyond reading prompt files (`scope_compose` reads its scope texts); `prompt_files` is the one module that writes any |
 | Engine, not content | the capability ENGINE ships here; the TABLE of capabilities is the host's |
 | Grammar, not names | `routing` ships the language of asking for somebody; who can be asked for is the host's name map |
+| The guard's words are the host's | every sentence `scope_compose` puts in a prompt arrives as a parameter, so an upgrade of the library cannot reword it |
 | One declaration, two readings | `render_config_keys` is expressed over `config_values`, so prompt and tool cannot drift |
 
 See [docs/HOST_INTEGRATION.md](docs/HOST_INTEGRATION.md) and [LOGGING.md](LOGGING.md).

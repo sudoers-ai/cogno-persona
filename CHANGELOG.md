@@ -33,6 +33,13 @@
   whether a match is strong enough to name a persona to the contact (`offer_grade_match`) and
   whether anything the turn can reach serves the request (`in_reach_of_this_turn`). The stems, the
   ambiguous words, the anchor, the catalogue and the accent fold are parameters.
+- **`cogno_persona.scope_compose` — a turn's scope as the composition of its capabilities.**
+  `ScopeTextDir` loads one scope text per capability, `split_contributions` decides which add
+  something to the base, `compose_definition` joins them, and `render_tenant_facts` renders what
+  the tenant published (titles, section headings, catalogue items, each with a ceiling and a count
+  of what was left out). `contribution_record` and `digest_record` put ids, lengths and digests in
+  a trace, never the text. Every sentence a model reads (`union_rule`, `mark`, `FactsWording`) is
+  a parameter with no default, and so is the digest.
 
 ## 0.1.2 — 2026-12-15
 
