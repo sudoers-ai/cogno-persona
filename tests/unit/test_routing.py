@@ -376,14 +376,33 @@ async def test_the_router_hands_its_reranker_to_the_selector(embedder, personas)
             return list(range(len(documents)))
 
     both = personas + [Persona(persona_id="GROOMER", description="dog and cat grooming")]
-    router = PersonaRouter(PersonaSelector(embedder), both, reranker=Last())
+    router = PersonaRouter(PersonaSelector(embedder), both, base_persona_id="SECRETARY", reranker=Last())
     assert await router.route("my dog needs a vet") == "GROOMER"
 
 
-def test_the_router_needs_a_candidate_and_defaults_its_base_to_the_first(embedder, personas):
+def test_the_router_is_not_built_without_a_candidate_or_without_a_base(embedder, personas):
+    selector = PersonaSelector(embedder)
     with pytest.raises(ValueError, match="at least one"):
-        PersonaRouter(PersonaSelector(embedder), [])
-    router = PersonaRouter(PersonaSelector(embedder), personas)
-    assert router.base_persona_id == "SECRETARY"
-    assert router.personas == tuple(personas)
-    assert _router(embedder, personas[1:]).base_persona_id == "SECRETARY"
+        PersonaRouter(selector, [], base_persona_id="SECRETARY")
+    with pytest.raises(TypeError, match="base_persona_id"):
+        PersonaRouter(selector, personas)                     # type: ignore[call-arg]
+    for blank in ("", " ", None):
+        with pytest.raises(ValueError, match="base persona"):
+            PersonaRouter(selector, personas, base_persona_id=blank)          # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("order", [1, -1])
+@pytest.mark.parametrize("base", ["SECRETARY", "BOOKKEEPER", "VETERINARY"])
+async def test_what_no_candidate_claims_goes_to_the_base_wherever_it_is_in_the_list(
+        embedder, personas, base, order):
+    candidates = personas[::order]
+    router = PersonaRouter(PersonaSelector(embedder), candidates, base_persona_id=base)
+    assert router.base_persona_id == base and router.personas == tuple(candidates)
+    assert await router.route("dog") == base                                   # too short to route
+    assert await router.route("an off-topic question") == base
+
+
+async def test_a_base_that_is_no_candidate_still_receives_the_rest(embedder, personas):
+    router = PersonaRouter(PersonaSelector(embedder), personas[1:], base_persona_id="FRONT")
+    assert "FRONT" not in {p.persona_id for p in router.personas}
+    assert await router.route("an off-topic question") == "FRONT"

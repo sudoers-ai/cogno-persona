@@ -19,7 +19,8 @@
   answering (`asked_for_the_active`) and which display names it carries (`display_names_said`).
   The request frames and the tables they are built from are Portuguese, English and Spanish
   language data; the name map, the accent fold and the negation-aware search are parameters.
-  `PersonaRouter` keeps the candidates and the base around a `PersonaSelector`.
+  `PersonaRouter` keeps the candidates and the base around a `PersonaSelector`; the base, who
+  answers when no candidate is a clear match, is a required argument.
 - **`cogno_persona.prompt_templates` — the template behind a prompt's digest.** The
   `PromptTemplateStore` port (tenant-scoped, content-addressed: `check_addressed` refuses a text
   that is not the one behind its digest) with an in-memory adapter; `TemplateRecorder`, the

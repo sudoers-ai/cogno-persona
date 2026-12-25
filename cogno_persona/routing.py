@@ -409,8 +409,9 @@ class PersonaRouter:
     """Resolves a turn's persona id from the inbound text over a fixed candidate set.
 
     :class:`~cogno_persona.selector.PersonaSelector` is the scoring; this is what a host keeps
-    around it for every turn. ``base_persona_id`` left out is the first candidate — the same
-    fallback the selector has.
+    around it for every turn. ``base_persona_id`` is who answers when no candidate is a clear match —
+    a greeting, an off-topic question, a word too short to route. It has no default, because the
+    order of a list says nothing about who receives a stranger: a blank one is a ``ValueError``.
     """
 
     def __init__(
@@ -418,15 +419,16 @@ class PersonaRouter:
         selector: PersonaSelector,
         personas: Sequence[Persona],
         *,
-        base_persona_id: Optional[str] = None,
+        base_persona_id: str,
         reranker: Optional[Reranker] = None,
     ) -> None:
         if not personas:
             raise ValueError("PersonaRouter needs at least one candidate persona")
+        if not (base_persona_id or "").strip():
+            raise ValueError("PersonaRouter needs the base persona's id")
         self._selector = selector
         self._personas = list(personas)
-        self._base = (self._personas[0].persona_id if base_persona_id is None
-                      else base_persona_id)
+        self._base = base_persona_id
         self._reranker = reranker
 
     @property

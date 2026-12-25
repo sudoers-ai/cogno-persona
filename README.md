@@ -266,9 +266,9 @@ are public, so a host's own frame can stand on the same grammar. They are langua
 no persona and no sentence your product says. A contact who asked for whoever is already
 answering gets the fact (`ActiveAsk`), and the reply is yours to write.
 
-`PersonaRouter` is the other reading — similarity. It keeps the candidates and the base around a
-`PersonaSelector` and threads the active persona: `await router.route(text,
-current_persona_id=active, restrict_to=allowed)`.
+`PersonaRouter` is the other reading — similarity. It keeps the candidates and the base (a required
+argument: who answers when nobody is a clear match) around a `PersonaSelector` and threads the active
+persona: `await router.route(text, current_persona_id=active, restrict_to=allowed)`.
 
 ### 11. `prompt_templates` — the text behind a prompt's digest
 
