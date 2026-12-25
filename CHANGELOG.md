@@ -12,6 +12,14 @@
 - **`cogno_persona.skills.InMemorySkillConfigStore` — a skill's config beside its switch.**
   `config_of` and `set_config` over the tenant-skill rows: a write MERGES (the keys sent change,
   every other stays) and never creates the row, so configuring a skill cannot switch it on.
+- **`cogno_persona.routing` — a request for a persona by name, and the router.**
+  `PersonaRequests` reads, without a model, whether a message asks for one of the host's personas
+  (`explicit_persona_request`), whether that was the whole message (`bare_persona_request`), what
+  is left once it is taken out (`persona_request_removed`), whether it was for the persona already
+  answering (`asked_for_the_active`) and which display names it carries (`display_names_said`).
+  The request frames and the tables they are built from are Portuguese, English and Spanish
+  language data; the name map, the accent fold and the negation-aware search are parameters.
+  `PersonaRouter` keeps the candidates and the base around a `PersonaSelector`.
 
 ## 0.1.2 — 2026-12-15
 

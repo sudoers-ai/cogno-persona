@@ -243,6 +243,33 @@ await store.delete("personas", "vet_voice.txt")
 await store.get("personas", "../../secrets.txt")   # ValueError: the path leaves the root
 ```
 
+### 10. `routing` — who answers this turn, and who was asked for by name
+
+A contact who writes *"transfer me to Gama"* is asking for a persona, and that is decided without
+a model: a closed grammar of request frames (Portuguese, English, Spanish) over **your** name map.
+
+```python
+from cogno_persona import PersonaRequests
+
+requests = PersonaRequests(fold=your_accent_fold, search=your_negation_aware_search)
+names = {"gama": "COORDINATOR", "alfa": "SECRETARY", "front desk": "SECRETARY"}
+
+requests.explicit_persona_request("Please transfer me to Gama", names)       # "COORDINATOR"
+requests.explicit_persona_request("Gama helped me a lot yesterday", names)   # None — a mention
+requests.bare_persona_request("Oi, me transfira para a Gama, por favor", names)           # True
+requests.persona_request_removed("Transfira para a Gama: quero o boleto", names)          # "quero o boleto"
+requests.asked_for_the_active("Transfira para a Gama", names, "COORDINATOR")  # ActiveAsk(rest="")
+```
+
+The tables the frames are built from (`TRANSFER_IMPERATIVES`, `WANT_VERBS`, `CLAUSE_START`, …)
+are public, so a host's own frame can stand on the same grammar. They are language data: no name,
+no persona and no sentence your product says. A contact who asked for whoever is already
+answering gets the fact (`ActiveAsk`), and the reply is yours to write.
+
+`PersonaRouter` is the other reading — similarity. It keeps the candidates and the base around a
+`PersonaSelector` and threads the active persona: `await router.route(text,
+current_persona_id=active, restrict_to=allowed)`.
+
 ## Design
 
 | Principle | How |
@@ -254,6 +281,7 @@ await store.get("personas", "../../secrets.txt")   # ValueError: the path leaves
 | Aligned to anima | the four slots match the stage signatures exactly |
 | Pure helpers | loader/selector/compose/capabilities have no I/O beyond reading prompt files; `prompt_files` is the one module that writes any |
 | Engine, not content | the capability ENGINE ships here; the TABLE of capabilities is the host's |
+| Grammar, not names | `routing` ships the language of asking for somebody; who can be asked for is the host's name map |
 | One declaration, two readings | `render_config_keys` is expressed over `config_values`, so prompt and tool cannot drift |
 
 See [docs/HOST_INTEGRATION.md](docs/HOST_INTEGRATION.md) and [LOGGING.md](LOGGING.md).

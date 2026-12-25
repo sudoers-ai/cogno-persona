@@ -65,6 +65,7 @@ from cogno_persona.loader import (
     parse_frontmatter,
 )
 from cogno_persona.prompt_files import FilePromptStore, InMemoryPromptStore, PromptStore
+from cogno_persona.routing import ActiveAsk, PersonaRequests, PersonaRouter
 from cogno_persona.selector import PersonaSelector, Reranker, cosine
 from cogno_persona.skills import (
     CORE_SCOPE,
@@ -112,6 +113,10 @@ __all__ = [
     "PersonaSelector",
     "Reranker",
     "cosine",
+    # routing (the grammar of a request by name; the NAMES are the host's)
+    "PersonaRequests",
+    "ActiveAsk",
+    "PersonaRouter",
     # compose
     "compose_prompt",
     "render",

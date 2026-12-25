@@ -65,6 +65,37 @@ wrap the embedder in `cogno_synapse.CachingEmbedder`, or precompute once and pas
 `candidate_vectors={persona_id: vec}` to `select()`. The selector itself is a pure
 function of its inputs — the TTL cache the parent kept per tenant is your job.
 
+## 2b. A persona asked for by name
+
+Similarity is a guess; a request by name is not. Read it first, and let it win:
+
+```python
+from cogno_persona import PersonaRequests
+
+requests = PersonaRequests(fold=fold, search=search_unnegated)      # one instance per process
+
+asked = requests.explicit_persona_request(user_text, names)
+if asked and asked in reachable:                                    # YOUR access check
+    active = asked
+```
+
+What you pass in:
+
+- **`fold(text) -> str`** — your accent fold: lower-case, no accents, an ASCII apostrophe. It is
+  also called one character at a time, so it must not trim or collapse blanks.
+- **`search(patterns, folded) -> bool`** — a search that skips a negated match («não quero falar
+  com a Gama» asks for nobody). Use the one your other matchers use: two of them that disagree
+  about what a negation is will route a contact who just declined.
+- **`names`** — `{folded name: persona_id}`: display names, ids, role words, and what a contact
+  calls your front desk. A name that is not in the map is never a request.
+
+What you do with the answer is yours: whether the identity may reach that persona, what to say
+when it may not, and what to say to a contact who asked for whoever is already answering
+(`asked_for_the_active` returns the fact and what else the message asked, never a sentence).
+
+`display_names_said(text, names, roster, roles=…)` is the weaker question — whose name does the
+text carry? — for a host that hands work over without a request frame.
+
 ## 3. Composing prompts for the pipeline
 
 Build the four prompts and hand them to the anima stages. `compose_prompt` does the
