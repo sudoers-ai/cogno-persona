@@ -41,6 +41,9 @@ Tokens = Callable[[str], Iterable[str]]
 #: ``quoted(reply, memo)`` → the ``(start, end)`` of each stretch of the reply that repeats the memo.
 Quoted = Callable[[str, str], Iterable[Tuple[int, int]]]
 
+#: What is taken out of a text brings its neighbours together, and they may have to go in their turn.
+_MAX_PASSES = 8
+
 #: Where a learned item was said. An item with no origin, or an unknown one, is read as private.
 ORIGIN_PRIVATE = "private"
 ORIGIN_GROUP = "group"
@@ -281,7 +284,10 @@ def contact_affinity_of(access: ContactAccess, record: "Optional[ContactRecord]"
 @dataclass(frozen=True)
 class BlockWording:
     """The host's words around a block: a header line, what the text is and is not for, and the name of
-    the tag that fences it. All three are required: a text with nothing before it reads as an order."""
+    the tag that fences it. All three are required: a text with nothing before it reads as an order.
+
+    The words of the header are taken out of the text (:func:`contact_block`), so make it a line that
+    nobody writes in a note."""
 
     header: str = field(repr=False)
     framing: str = field(repr=False)
@@ -303,18 +309,37 @@ def _without_fence(text: str, fence: str) -> str:
     return clean.strip()
 
 
+def _without_header(text: str, header: str) -> str:
+    """``text`` with ``(…)`` for the words of ``header``, in any capitals and whatever signs and spaces are
+    between them. One hidden inside another shows when the first is out. A text that hides one more than
+    :data:`_MAX_PASSES` deep is written to deceive, and nothing of it is kept."""
+    words = re.findall(r"[^\W_]+", header)
+    said = r"[\W_]+".join(map(re.escape, words)) if words else re.escape(header.strip())
+    for _ in range(_MAX_PASSES):
+        text, found = re.subn(rf"(?i)(?<![^\W_]){said}(?![^\W_])", "(…)", text)
+        if not found:
+            return text
+    return ""
+
+
+def _own(text: str, wording: BlockWording) -> str:
+    """``text`` with nothing that reads as the block's own fence or header. The fence goes first: a tag
+    taken out of the middle of a header would leave it whole."""
+    return _without_header(_without_fence(text, wording.fence), wording.header)
+
+
 def contact_block(text: str, *, wording: BlockWording, guard: Guard, max_chars: int) -> str:
     """The section of a prompt that carries ``text``, ending in a blank line; ``""`` when it is blank.
 
     The host's words come out byte for byte. ``text`` is cut at ``max_chars``, goes through ``guard``,
-    and loses any tag of the fence's name before and after it. A missing guard raises
-    :class:`PromptGuardError` even over a blank text, so that the mistake shows before somebody has a
-    memo."""
+    and loses, before and after it, any tag of the fence's name and the words of the header: a text can
+    neither close its block nor open another. A missing guard raises :class:`PromptGuardError` even over a
+    blank text, so that the mistake shows before somebody has a memo."""
     if not callable(guard) or guard is guarded_when_rendered:
         raise PromptGuardError("a guard is required")
     whole(max_chars, "max_chars")
-    raw = _without_fence(_up_to(_text(text), max_chars), wording.fence)
-    body = _without_fence(_guarded(guard, raw), wording.fence) if raw else ""
+    raw = _own(_up_to(_text(text), max_chars), wording)
+    body = _own(_guarded(guard, raw), wording) if raw else ""
     if not body:
         return ""
     return (f"{wording.header}\n{wording.framing}\n"
@@ -365,8 +390,6 @@ class MemoRedaction:
 # value, and a cut there would send another one. A run of marks is tried from its first mark alone.
 _DELIMS = re.compile(r"(?:(?<![.!?…;:,])[.!?…;:,]+(?!\S)|\n)+")
 _SENTENCE_END = re.compile(r"[.!?…\n]")
-#: Cutting a clause brings its neighbours together, and they may repeat the memo in their turn.
-_MAX_PASSES = 8
 
 
 def _segments(text: str) -> "List[Tuple[int, int, int]]":
