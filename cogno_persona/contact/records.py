@@ -5,9 +5,11 @@ One :class:`~cogno_persona.contact.memo.ContactRecord` holds everything this pac
 person of one company. :class:`ContactRecordStore` is the port, with an in-memory default, and three
 doors stand in front of it, each one asking the role first:
 
-* :func:`read_record` answers the record of the person asked about, or nothing;
-* :func:`write_record` writes it whole, inside its :class:`RecordLimits`, and only over the record the
-  writer had read. One that read it before the person was forgotten cannot write it back;
+* :func:`read_record` answers a :class:`Reading`: the record of the person asked about, or nothing, and the
+  forgetting mark of that moment;
+* :func:`write_record` writes a record whole, inside its :class:`RecordLimits`, and only over the
+  :class:`Reading` the writer had. It writes nothing when the record changed, or when the person was
+  forgotten since, even if the writer had read nothing or an equal record is there again;
 * :func:`forget_person` removes the record, reads again to see that it is gone, and says what was removed
   and what was not (:class:`Forgotten`). Only a delete that ended well and a read that finds nothing are
   ``complete``.
@@ -21,7 +23,8 @@ from __future__ import annotations
 import math
 from copy import deepcopy
 from dataclasses import dataclass, field, fields, replace
-from typing import Any, Dict, List, Optional, Protocol, Sequence, Tuple, runtime_checkable
+from typing import (Any, Awaitable, Callable, Dict, List, Optional, Protocol, Sequence, Tuple,
+                    runtime_checkable)
 
 from cogno_persona.contact._checks import is_named, whole
 from cogno_persona.contact.access import FORGET, READ, WRITE, ContactAccess, ContactRefused
@@ -37,37 +40,49 @@ class ContactRecordStore(Protocol):
         """The record, or ``None`` when nothing is kept about that person."""
         ...
 
-    async def replace(self, before: "Optional[ContactRecord]", after: ContactRecord) -> bool:
+    async def forget_mark(self, tenant_id: str, person_id: str) -> int:
+        """A whole number that every :meth:`delete` of that person makes larger, and nothing makes smaller.
+        One for the whole company will do, and then nothing is kept that names who was forgotten."""
+        ...
+
+    async def replace(self, before: "Optional[ContactRecord]", after: ContactRecord, *, mark: int) -> bool:
         """In ONE step: write ``after`` if what is stored for its company and person equals ``before``
-        (``None``: nothing is stored). ``False`` when it does not, with nothing written."""
+        (``None``: nothing is stored) and their :meth:`forget_mark` is still ``mark``. ``False`` when
+        either is not, with nothing written."""
         ...
 
     async def delete(self, tenant_id: str, person_id: str) -> None:
-        """Remove every part of that person's record. Nothing there is not an error."""
+        """In ONE step: remove every part of that person's record and move their :meth:`forget_mark`.
+        Nothing there is not an error, and the mark moves all the same."""
         ...
 
 
 class InMemoryContactRecordStore:
     """Process-local :class:`ContactRecordStore`. Default for tests and development. What it hands out is
-    a copy: changing it changes nothing here."""
+    a copy: changing it changes nothing here. The forgetting mark is one for each company."""
 
     def __init__(self) -> None:
         self._by_key: "Dict[Tuple[str, str], ContactRecord]" = {}
+        self._marks: "Dict[str, int]" = {}
 
     async def get(self, tenant_id: str, person_id: str) -> "Optional[ContactRecord]":
         return deepcopy(self._by_key.get((tenant_id, person_id)))
 
-    async def replace(self, before: "Optional[ContactRecord]", after: ContactRecord) -> bool:
+    async def forget_mark(self, tenant_id: str, person_id: str) -> int:
+        return self._marks.get(tenant_id, 0)
+
+    async def replace(self, before: "Optional[ContactRecord]", after: ContactRecord, *, mark: int) -> bool:
         if not is_named(after.tenant_id) or not is_named(after.person_id):
             raise ValueError("a record needs a tenant_id and a person_id")
         key = (after.tenant_id, after.person_id)
-        if self._by_key.get(key) != before:
+        if self._by_key.get(key) != before or self._marks.get(after.tenant_id, 0) != mark:
             return False
         self._by_key[key] = deepcopy(after)
         return True
 
     async def delete(self, tenant_id: str, person_id: str) -> None:
         self._by_key.pop((tenant_id, person_id), None)
+        self._marks[tenant_id] = self._marks.get(tenant_id, 0) + 1
 
 
 # ── reading and writing ──────────────────────────────────────────────────────────────────────────
@@ -78,23 +93,38 @@ class ContactStoreError(Exception):
     the row it refused, and here that row is about a person."""
 
 
-async def _look(access: ContactAccess, store: ContactRecordStore) -> "Tuple[Optional[ContactRecord], str]":
-    """``(record, "")``, or ``(None, class of the error)`` when the store cannot tell."""
+async def _asked(ask: "Callable[..., Awaitable[Any]]", access: ContactAccess) -> "Tuple[Any, str]":
+    """``(answer, "")`` about the person, or ``(None, class of the error)`` when the store cannot tell."""
     try:
-        return await store.get(access.tenant_id, access.person_id), ""
+        return await ask(access.tenant_id, access.person_id), ""
     except Exception as exc:
         return None, type(exc).__name__
 
 
-async def read_record(access: ContactAccess, store: ContactRecordStore) -> "Optional[ContactRecord]":
-    """The record of the person ``access`` asks about, or ``None`` when nothing is kept. One the store
-    answers for somebody else is not the answer to this question. A store that fails raises
+@dataclass(frozen=True)
+class Reading:
+    """What was kept about one person when somebody looked: the ``record``, ``None`` when there was none, and
+    the store's forgetting ``mark``. A writer hands it back to :func:`write_record` as it is."""
+
+    tenant_id: str
+    person_id: str = field(repr=False)
+    record: "Optional[ContactRecord]" = field(repr=False)
+    mark: int
+
+
+async def read_record(access: ContactAccess, store: ContactRecordStore) -> Reading:
+    """What is kept about the person ``access`` asks about. A record the store answers for somebody else is
+    not the answer to this question, and is left out. A store that fails raises
     :class:`ContactStoreError`: "I do not know" is never read as "nothing"."""
     access.require(READ)
-    row, failed = await _look(access, store)
+    mark, failed = await _asked(store.forget_mark, access)      # first: a mark is never newer than its record
+    row = None
+    if not failed:
+        row, failed = await _asked(store.get, access)
     if failed:
         raise ContactStoreError(f"the store raised {failed}")
-    return row if access.owns(row) else None
+    return Reading(access.tenant_id, access.person_id, row if access.owns(row) else None,
+                   whole(mark, "the store's forgetting mark", least=0))
 
 
 @dataclass(frozen=True)
@@ -182,19 +212,26 @@ def checked_record(record: ContactRecord, limits: RecordLimits) -> ContactRecord
 
 
 async def write_record(access: ContactAccess, store: ContactRecordStore, record: ContactRecord, *,
-                       before: "Optional[ContactRecord]", limits: RecordLimits) -> bool:
+                       before: Reading, limits: RecordLimits) -> bool:
     """Write the whole record of the person ``access`` asks about.
 
-    ``before`` is the record the writer had read, ``None`` when there was none. ``False`` when what is
-    stored is no longer that: somebody else wrote, or the person was forgotten. Nothing is written then;
-    read again and decide again. A record of somebody else is refused (:class:`ContactRefused`), one over
-    ``limits`` raises ``ValueError``, and a store that fails, :class:`ContactStoreError`."""
+    ``before`` is the :class:`Reading` the new record was decided over, taken BEFORE that work and not
+    before the write. ``False``, with nothing written, when it no longer holds: somebody else wrote, or
+    the store's forgetting mark moved. So who read before the person was forgotten, even if there was
+    nothing to read, does not bring them back. Read again and decide again: what the person said before
+    is not to be learned from any more.
+
+    With a mark of the whole company, forgetting somebody else asks for a new reading too. A record of
+    somebody else is refused (:class:`ContactRefused`), one over ``limits`` raises ``ValueError``, and a
+    store that fails, :class:`ContactStoreError`."""
     access.require(WRITE)
-    if not access.owns(record) or (before is not None and not access.owns(before)):
+    if not isinstance(before, Reading):
+        raise TypeError("before must be the Reading that read_record answered")
+    if not access.owns(record) or not access.owns(before):
         raise ContactRefused("another_contact")
     after, failed = checked_record(record, limits), ""
     try:
-        written = await store.replace(before, after)
+        written = await store.replace(before.record, after, mark=before.mark)
     except Exception as exc:
         failed = type(exc).__name__
     if failed:                              # raised here, so the store's own error is not chained to it
@@ -276,16 +313,12 @@ async def forget_person(access: ContactAccess, store: ContactRecordStore) -> For
     def said(removed: "Sequence[str]", *not_removed: Unremoved) -> Forgotten:
         return Forgotten(access.tenant_id, access.person_id, tuple(removed), not_removed)
 
-    before, unread = await _look(access, store)
+    before, unread = await _asked(store.get, access)
     if before is not None and not access.owns(before):
         return said((), Unremoved(RECORD, "another_contact"))
     held = (RECORD,) if unread else _held(before)
-    failed = ""
-    try:
-        await store.delete(access.tenant_id, access.person_id)
-    except Exception as exc:
-        failed = type(exc).__name__
-    after, unseen = await _look(access, store)
+    _, failed = await _asked(store.delete, access)
+    after, unseen = await _asked(store.get, access)
     if unseen or (failed and after is None):
         return said((), *(Unremoved(part, "unconfirmed", failed or unseen) for part in held or (RECORD,)))
     if after is None:
@@ -308,6 +341,7 @@ __all__ = [
     "Forgotten",
     "InMemoryContactRecordStore",
     "ListLimits",
+    "Reading",
     "RecordLimits",
     "Unremoved",
     "checked_record",

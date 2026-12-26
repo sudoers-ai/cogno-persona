@@ -20,6 +20,7 @@ from cogno_persona.contact.records import (
     Forgotten,
     InMemoryContactRecordStore,
     ListLimits,
+    Reading,
     RecordLimits,
     Unremoved,
     checked_record,
@@ -51,8 +52,12 @@ FULL = ContactRecord(HARBOR, "p-17", memo=SECRET, affinity="old maps", memo_lear
 async def kept(*rows):
     store = InMemoryContactRecordStore()
     for row in rows:
-        assert await store.replace(None, row) is True
+        assert await store.replace(None, row, mark=0) is True
     return store
+
+
+def seen(record, *, mark=0, tenant=HARBOR, person="p-17"):
+    return Reading(tenant, person, record, mark)
 
 
 # ── reading ──────────────────────────────────────────────────────────────────────────────────────
@@ -62,10 +67,10 @@ async def test_one_company_never_reads_anothers_person():
     theirs = ContactRecord(ORCHARD, "p-17", memo="another company's")
     neighbour = ContactRecord(HARBOR, "p-18", memo="another person's")
     store = await kept(FULL, theirs, neighbour)
-    assert await read_record(who(READ), store) == FULL
-    assert await read_record(who(READ, tenant=ORCHARD), store) == theirs
-    assert await read_record(who(READ, person="p-18"), store) == neighbour
-    assert await read_record(who(READ, tenant=ORCHARD, person="p-18"), store) is None
+    assert await read_record(who(READ), store) == seen(FULL)
+    assert await read_record(who(READ, tenant=ORCHARD), store) == seen(theirs, tenant=ORCHARD)
+    assert await read_record(who(READ, person="p-18"), store) == seen(neighbour, person="p-18")
+    assert (await read_record(who(READ, tenant=ORCHARD, person="p-18"), store)).record is None
 
 
 @pytest.mark.parametrize("answer", [replace(FULL, tenant_id=ORCHARD), replace(FULL, person_id="p-18"), None],
@@ -74,7 +79,11 @@ async def test_what_a_store_answers_for_somebody_else_is_not_an_answer(answer):
     class Mixed(InMemoryContactRecordStore):
         async def get(self, tenant_id, person_id):
             return answer
-    assert await read_record(who(READ), Mixed()) is None
+    assert await read_record(who(READ), Mixed()) == seen(None)
+
+
+def test_what_was_read_is_not_in_a_repr():
+    assert repr(seen(FULL, mark=4)) == "Reading(tenant_id='harbor', mark=4)"
 
 
 async def test_each_door_asks_its_own_action_before_it_touches_the_store():
@@ -82,7 +91,8 @@ async def test_each_door_asks_its_own_action_before_it_touches_the_store():
         def __getattr__(self, name):
             raise AssertionError("the store was touched")
     for door, others in ((lambda a: read_record(a, Closed()), (WRITE, FORGET)),
-                         (lambda a: write_record(a, Closed(), FULL, before=None, limits=LIMITS), (READ, FORGET)),
+                         (lambda a: write_record(a, Closed(), FULL, before=seen(None), limits=LIMITS),
+                          (READ, FORGET)),
                          (lambda a: forget_person(a, Closed()), (READ, WRITE))):
         with pytest.raises(ContactRefused, match="^role_refused$"):
             await door(who(*others))
@@ -94,7 +104,7 @@ async def test_the_memory_store_hands_out_copies():
     first.memo_learned[0]["text"] = "changed"
     assert await store.get(HARBOR, "p-17") == FULL
     mine = replace(FULL, person_id="p-19", affinity_learned=[item("figs")])
-    await store.replace(None, mine)
+    await store.replace(None, mine, mark=0)
     mine.affinity_learned[0]["text"] = "changed"
     assert (await store.get(HARBOR, "p-19")).affinity_learned == [item("figs")]
     assert isinstance(store, ContactRecordStore)
@@ -104,7 +114,7 @@ async def test_the_memory_store_hands_out_copies():
                          ids=["no company", "no person"])
 async def test_the_memory_store_keeps_nothing_of_nobody(row):
     with pytest.raises(ValueError, match="^a record needs a tenant_id and a person_id$"):
-        await InMemoryContactRecordStore().replace(None, row)
+        await InMemoryContactRecordStore().replace(None, row, mark=0)
 
 
 # ── writing ──────────────────────────────────────────────────────────────────────────────────────
@@ -113,37 +123,80 @@ async def test_the_memory_store_keeps_nothing_of_nobody(row):
 async def test_a_write_replaces_the_record_that_was_read():
     store = await kept(FULL)
     after = replace(FULL, memo="prefers mornings")
-    assert await write_record(who(WRITE), store, after, before=FULL, limits=LIMITS) is True
+    assert await write_record(who(WRITE), store, after, before=seen(FULL), limits=LIMITS) is True
     assert await store.get(HARBOR, "p-17") == after
 
 
 async def test_a_first_write_needs_an_empty_place():
     store = InMemoryContactRecordStore()
-    assert await write_record(who(WRITE), store, FULL, before=None, limits=LIMITS) is True
-    assert await write_record(who(WRITE), store, replace(FULL, memo="x"), before=None, limits=LIMITS) is False
+    assert await write_record(who(WRITE), store, FULL, before=seen(None), limits=LIMITS) is True
+    late = replace(FULL, memo="x")
+    assert await write_record(who(WRITE), store, late, before=seen(None), limits=LIMITS) is False
     assert await store.get(HARBOR, "p-17") == FULL
 
 
 async def test_the_second_of_two_writers_does_not_erase_the_first():
     store = await kept(FULL)
     first, second = replace(FULL, memo="one"), replace(FULL, memo="two")
-    assert await write_record(who(WRITE), store, first, before=FULL, limits=LIMITS) is True
-    assert await write_record(who(WRITE), store, second, before=FULL, limits=LIMITS) is False
+    assert await write_record(who(WRITE), store, first, before=seen(FULL), limits=LIMITS) is True
+    assert await write_record(who(WRITE), store, second, before=seen(FULL), limits=LIMITS) is False
     assert (await store.get(HARBOR, "p-17")).memo == "one"
 
 
-async def test_who_was_reading_while_the_person_was_forgotten_does_not_bring_them_back():
-    store = await kept(FULL)
+@pytest.mark.parametrize("at_reading, at_forgetting, at_writing", [
+    (FULL, FULL, None), (None, None, None), (None, FULL, None), (FULL, FULL, FULL), (None, None, FULL),
+], ids=["a record", "nothing", "nothing, and then a record", "a record that came back the same",
+        "nothing, and a new record after"])
+async def test_who_read_before_a_forgetting_writes_nothing_after_it(at_reading, at_forgetting, at_writing):
+    """A learner reads, asks a model over what the person said, and writes. When the person is forgotten in
+    between, what it read says nothing of it: the mark does."""
+    store = InMemoryContactRecordStore()
+
+    async def put(row):
+        if row != await store.get(HARBOR, "p-17"):
+            assert await store.replace(None, row, mark=await store.forget_mark(HARBOR, "p-17"))
+    await put(at_reading)
     read = await read_record(who(READ), store)
-    assert (await forget_person(who(FORGET), store)).complete
-    late = replace(read, memo="written late")
+    assert read.record == at_reading
+    await put(at_forgetting)
+    assert await forget_person(who(FORGET), store)
+    await put(at_writing)
+    late = replace(FULL, memo="written late")
     assert await write_record(who(WRITE), store, late, before=read, limits=LIMITS) is False
-    assert await store.get(HARBOR, "p-17") is None
+    assert await store.get(HARBOR, "p-17") == at_writing
+    again = await read_record(who(READ), store)
+    assert await write_record(who(WRITE), store, late, before=again, limits=LIMITS) is True
+
+
+async def test_a_forgetting_while_somebody_is_reading_is_seen_too():
+    """The mark is read before the record, so the answer of a slow read is never newer than its mark."""
+    class Slow(InMemoryContactRecordStore):
+        async def get(self, tenant_id, person_id):
+            await self.delete(tenant_id, person_id)
+            return await super().get(tenant_id, person_id)
+    store = Slow()
+    read = await read_record(who(READ), store)
+    assert await write_record(who(WRITE), store, FULL, before=read, limits=LIMITS) is False
+
+
+async def test_what_is_left_of_a_forgotten_person_does_not_name_them():
+    """The mark is the company's: a neighbour's write has to read again, and another company's does not."""
+    store = await kept(FULL)
+    neighbour = await read_record(who(READ, person="p-18"), store)
+    theirs = await read_record(who(READ, tenant=ORCHARD), store)
+    assert await forget_person(who(FORGET), store)
+    assert "p-17" not in repr(vars(store))
+    row = ContactRecord(HARBOR, "p-18", memo="another person's")
+    assert await write_record(who(WRITE, person="p-18"), store, row, before=neighbour, limits=LIMITS) is False
+    neighbour = await read_record(who(READ, person="p-18"), store)
+    assert await write_record(who(WRITE, person="p-18"), store, row, before=neighbour, limits=LIMITS) is True
+    row = ContactRecord(ORCHARD, "p-17", memo="another company's")
+    assert await write_record(who(WRITE, tenant=ORCHARD), store, row, before=theirs, limits=LIMITS) is True
 
 
 @pytest.mark.parametrize("record, before", [
-    (replace(FULL, tenant_id=ORCHARD), None), (replace(FULL, person_id="p-18"), None),
-    (FULL, replace(FULL, tenant_id=ORCHARD)), (FULL, replace(FULL, person_id="p-18")),
+    (replace(FULL, tenant_id=ORCHARD), seen(None)), (replace(FULL, person_id="p-18"), seen(None)),
+    (FULL, seen(None, tenant=ORCHARD)), (FULL, seen(None, person="p-18")),
 ], ids=["to another company", "to another person", "over another company's", "over another person's"])
 async def test_a_write_about_somebody_else_is_refused(record, before):
     store = InMemoryContactRecordStore()
@@ -155,9 +208,27 @@ async def test_a_write_about_somebody_else_is_refused(record, before):
 @pytest.mark.parametrize("answer", [None, 1, "UPDATE 0"], ids=["none", "one", "a text"])
 async def test_only_the_literal_true_of_a_store_is_a_write(answer):
     class Vague(InMemoryContactRecordStore):
-        async def replace(self, before, after):
+        async def replace(self, before, after, *, mark):
             return answer
-    assert await write_record(who(WRITE), Vague(), FULL, before=None, limits=LIMITS) is False
+    assert await write_record(who(WRITE), Vague(), FULL, before=seen(None), limits=LIMITS) is False
+
+
+@pytest.mark.parametrize("before", [None, FULL], ids=["nothing", "a record"])
+async def test_a_write_needs_what_a_read_answered(before):
+    store = InMemoryContactRecordStore()
+    with pytest.raises(TypeError, match="^before must be the Reading that read_record answered$"):
+        await write_record(who(WRITE), store, FULL, before=before, limits=LIMITS)
+    assert store._by_key == {}
+
+
+@pytest.mark.parametrize("mark", [None, True, -1, 1.5, "7"], ids=["none", "a boolean", "negative", "a float",
+                                                                "digits"])
+async def test_a_store_with_no_mark_is_not_read(mark):
+    class Unmarked(InMemoryContactRecordStore):
+        async def forget_mark(self, tenant_id, person_id):
+            return mark
+    with pytest.raises(ValueError, match="^the store's forgetting mark must be a whole number, 0 or more$"):
+        await read_record(who(READ), Unmarked())
 
 
 async def test_a_store_that_fails_is_named_by_its_class_alone():
@@ -166,10 +237,16 @@ async def test_a_store_that_fails_is_named_by_its_class_alone():
         async def get(self, tenant_id, person_id):
             raise ConnectionError(SECRET)
 
-        async def replace(self, before, after):
+        async def replace(self, before, after, *, mark):
             raise TimeoutError(after.memo)
+
+    class NoMark(InMemoryContactRecordStore):
+        async def forget_mark(self, tenant_id, person_id):
+            raise PermissionError(SECRET)
     for call, name in ((read_record(who(READ), Broken()), "ConnectionError"),
-                       (write_record(who(WRITE), Broken(), FULL, before=None, limits=LIMITS), "TimeoutError")):
+                       (read_record(who(READ), NoMark()), "PermissionError"),
+                       (write_record(who(WRITE), Broken(), FULL, before=seen(None), limits=LIMITS),
+                        "TimeoutError")):
         with pytest.raises(ContactStoreError) as error:
             await call
         assert str(error.value) == f"the store raised {name}"
@@ -179,7 +256,7 @@ async def test_a_store_that_fails_is_named_by_its_class_alone():
 async def test_a_record_over_its_limits_is_not_written():
     store = await kept(FULL)
     with pytest.raises(ValueError):
-        await write_record(who(WRITE), store, replace(FULL, memo="m" * 61), before=FULL, limits=LIMITS)
+        await write_record(who(WRITE), store, replace(FULL, memo="m" * 61), before=seen(FULL), limits=LIMITS)
     assert await store.get(HARBOR, "p-17") == FULL
 
 
@@ -267,8 +344,8 @@ def test_a_field_nobody_knows_is_not_stored():
 
 @pytest.mark.parametrize("value, name", [
     (LIMITS, "places"), (ListLimits(1, 1), "items"), (Unremoved("memo", "still_there"), "reason"),
-    (Forgotten(HARBOR, "p-17", (), ()), "not_removed"),
-], ids=["the limits", "the limits of a list", "what was left", "the answer"])
+    (Forgotten(HARBOR, "p-17", (), ()), "not_removed"), (seen(None), "mark"),
+], ids=["the limits", "the limits of a list", "what was left", "the answer", "a reading"])
 def test_a_limit_and_an_answer_cannot_be_changed_in_place(value, name):
     with pytest.raises(FrozenInstanceError):
         setattr(value, name, ())
