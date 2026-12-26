@@ -30,6 +30,9 @@ This library follows the Cogno house rule: **libraries emit, the host configures
 - `cogno_persona.flows.workflows` — WARNING `event=flow_group_read_failed` (`error` = the
   exception's class), once for each step that could not be read.
 - `cogno_persona.{types,store,selector,compose,prompt_files,routing,scope_lexicon,scope_compose,flows.tenant_personas}` — nothing.
+- `cogno_persona.contact.{access,memo,records,profile,attention}` — nothing: all of it is about a person.
+  A store that fails while a person is being forgotten is in the answer (`Unremoved.error`, the
+  exception's class), for the host to log.
 
 Prompt **bodies** are never logged (only file names / version labels / counts), and neither is the
 text of any exception. `tests/unit/test_no_foreign_text_in_logs.py` reads every log call and every

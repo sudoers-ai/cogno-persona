@@ -69,6 +69,31 @@
   a row, a switch takes a boolean and nothing else, and a row the store answers for another company is
   neither read nor written back. Which lines can be written, their defaults and what is refused are the
   host's, given as `LineRules`.
+- **`cogno_persona.contact.access`: whose data a call is about, and who asks.** A `ContactAccess` is the
+  first argument of whatever reads, writes or forgets a stored record: a company, a person, a role and the
+  host's rule. Only a literal `True` of that rule is a yes; an empty id, a missing rule and one that raises
+  are `ContactRefused`, with a reason out of a closed list and no id in it.
+- **`cogno_persona.contact.memo`: the private note about a person, and the topics they enjoy.** A
+  `ContactRecord` holds what the team wrote and what an agent learned. `contact_memo_of` and
+  `contact_affinity_of` read the parts a turn may read: `room` is a required argument, what was said in
+  private never appears in a group, and what was said in one group never appears in another. The person's
+  own private chat is named, `PRIVATE_CHAT`, and `None` is refused. The prompt guard is a required argument
+  too: `contact_block` renders nothing without one, keeps the host's words byte for byte, and a text can
+  neither close its own fence nor forge the header. `redact_memo_in_reply` cuts the clause of a reply that
+  repeats the note, compares again what is left, never leaves half of an amount, an hour or an address
+  behind, and gives back no reply it could not check.
+- **`cogno_persona.contact.records`: the store of it, and forgetting a person.** The `ContactRecordStore`
+  port with an in-memory default. `read_record` answers a `Reading`, and `write_record` writes inside
+  `RecordLimits` and only while that `Reading` holds: who read before a person was forgotten, even if there
+  was nothing to read, writes nothing after. `forget_person` deletes, reads again, and answers a
+  `Forgotten`, which is true only when it is `complete`: the parts that were removed, and each one that was
+  not, or that nobody could confirm, with its reason.
+- **`cogno_persona.contact.profile`: how a person writes, as closed values.** `profile_of` and
+  `suggest_trait` read a person's own messages without a model, and answer no word of theirs. The numbers,
+  the marks of the language (`PORTUGUESE_MARKS` is included) and the table of traits are `ProfileRules`.
+- **`cogno_persona.contact.attention`: how often a person comes, and whether they come back.**
+  `compute_attention` over days, and `build_attention_profile`, a closed response that refuses the
+  activity of somebody else and the ids that are no person's.
 
 ## 0.1.2 — 2026-12-15
 
