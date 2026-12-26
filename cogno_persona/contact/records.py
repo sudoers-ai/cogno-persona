@@ -26,9 +26,9 @@ from dataclasses import dataclass, field, fields, replace
 from typing import (Any, Awaitable, Callable, Dict, List, Optional, Protocol, Sequence, Tuple,
                     runtime_checkable)
 
-from cogno_persona.contact._checks import is_named, whole
+from cogno_persona.contact._checks import is_named, well_formed_items, whole
 from cogno_persona.contact.access import FORGET, READ, WRITE, ContactAccess, ContactRefused
-from cogno_persona.contact.memo import ContactRecord, learned_items, learned_place
+from cogno_persona.contact.memo import ContactRecord, learned_place
 
 
 @runtime_checkable
@@ -166,7 +166,7 @@ def _checked_list(raw: Any, name: str, limits: ListLimits, *, item_chars: int,
                   places: int) -> "List[Dict[str, Any]]":
     if not isinstance(raw, (list, tuple)):
         raise ValueError(f"{name} must be a list")
-    items = learned_items(raw)
+    items = well_formed_items(raw)
     if len(items) != len(raw):
         raise ValueError(f"{name} holds an item with no text")
     by_place: "Dict[Optional[str], List[int]]" = {}

@@ -31,7 +31,7 @@ from enum import Enum
 from typing import (Any, Callable, Collection, Dict, FrozenSet, Iterable, List, Mapping, Optional,
                     Sequence, Tuple, Union)
 
-from cogno_persona.contact._checks import is_named, whole
+from cogno_persona.contact._checks import is_named, text_of, well_formed_items, whole
 from cogno_persona.contact.access import READ, ContactAccess, ContactRefused
 
 #: ``guard(text)`` → the same text, safe inside a prompt.
@@ -47,6 +47,10 @@ _MAX_PASSES = 8
 #: Where a learned item was said. An item with no origin, or an unknown one, is read as private.
 ORIGIN_PRIVATE = "private"
 ORIGIN_GROUP = "group"
+
+#: The two learned lists of a :class:`ContactRecord`, by the name of their field.
+MEMO_LEARNED = "memo_learned"
+AFFINITY_LEARNED = "affinity_learned"
 
 
 class PrivateChat(Enum):
@@ -83,46 +87,35 @@ class ContactRecord:
 # ── the record, as it was written: for a screen or a comparison, never for a prompt ──────────────
 
 
-def _text(value: Any) -> str:
-    return value.strip() if isinstance(value, str) else ""
+def _own_record(access: ContactAccess, record: "Optional[ContactRecord]") -> "Optional[ContactRecord]":
+    """``record`` when the role may read and it is of the person asked about; ``None`` when it is not."""
+    access.require(READ)
+    return record if access.owns(record) else None
 
 
-def stored_memo(record: "Optional[ContactRecord]") -> str:
+def stored_memo(access: ContactAccess, record: "Optional[ContactRecord]") -> str:
     """The team's memo as stored, stripped; ``""`` when there is none. Not cut and not guarded: a trace
     that digests THIS one shows, by its length, a memo longer than what the prompts receive."""
-    return _text(getattr(record, "memo", None))
+    return text_of(getattr(_own_record(access, record), "memo", None))
 
 
-def team_affinity(record: "Optional[ContactRecord]") -> str:
-    """The affinity the team wrote, as stored, without the learned items."""
-    return _text(getattr(record, "affinity", None))
+def team_affinity(access: ContactAccess, record: "Optional[ContactRecord]") -> str:
+    """The affinity the team wrote, as stored, without the learned items. Not cut and not guarded."""
+    return text_of(getattr(_own_record(access, record), "affinity", None))
 
 
-def learned_items(raw: Any) -> "List[Dict[str, Any]]":
-    """The well-formed items of a stored list, each one a NEW dict: changing it does not touch the row.
+def learned_items(access: ContactAccess, record: "Optional[ContactRecord]",
+                  which: str) -> "List[Dict[str, Any]]":
+    """The well-formed items of one learned list, for whoever shows or edits them; ``which`` is
+    :data:`MEMO_LEARNED` or :data:`AFFINITY_LEARNED`. No room is asked, so these are NOT for a turn.
 
-    An item needs a ``text`` that is not blank. It keeps ``id``, ``text``, ``at``, ``origin_sha`` (the
-    digest of the text as it was first written) and, when they are there, ``persona_id`` (who learned
-    it), ``origin`` and ``room`` (where it was said) and ``edited_by``/``edited_at``. Anything else is
-    left out, and so is what is not a list."""
-    if not isinstance(raw, (list, tuple)):
-        return []
-    out: "List[Dict[str, Any]]" = []
-    for item in raw:
-        if not isinstance(item, Mapping):
-            continue
-        text = _text(item.get("text"))
-        if not text:
-            continue
-        row = {"id": str(item.get("id") or ""), "text": text, "at": item.get("at"),
-               "origin_sha": str(item.get("origin_sha") or "")}
-        for name in ("persona_id", "origin", "room", "edited_by"):
-            if isinstance(item.get(name), str) and item[name]:
-                row[name] = item[name]
-        if item.get("edited_at") is not None:
-            row["edited_at"] = item["edited_at"]
-        out.append(row)
-    return out
+    Each one is a NEW dict: changing it does not touch the row. An item needs a ``text`` that is not
+    blank. It keeps ``id``, ``text``, ``at``, ``origin_sha`` (the digest of the text as it was first
+    written) and, when they are there, ``persona_id`` (who learned it), ``origin`` and ``room`` (where it
+    was said) and ``edited_by``/``edited_at``. Anything else is left out."""
+    if which not in (MEMO_LEARNED, AFFINITY_LEARNED):
+        raise ValueError(f"a learned list is {MEMO_LEARNED} or {AFFINITY_LEARNED}")
+    return well_formed_items(getattr(_own_record(access, record), which, None))
 
 
 def learned_tombstones(raw: Any) -> "FrozenSet[str]":
@@ -182,13 +175,19 @@ def learned_item_readable(item: "Mapping[str, Any]", *, room: Room, group_use: b
     return item.get("room") == place
 
 
-def learned_texts(raw: Any, *, room: Room, group_use: bool = False) -> "List[str]":
-    """The text of each item of a stored list that may be read here. What was said in private comes
-    first: the text these join is cut at a ceiling, and a group item must not push a private one out."""
-    _turn_place(room)                       # refused over an empty list too
-    readable = [item for item in learned_items(raw)
-                if learned_item_readable(item, room=room, group_use=group_use)]
+def _readable_texts(items: "Iterable[Mapping[str, Any]]", *, room: Room, group_use: bool) -> "List[str]":
+    readable = [item for item in items if learned_item_readable(item, room=room, group_use=group_use)]
     return [item["text"] for item in sorted(readable, key=lambda item: learned_place(item) is not None)]
+
+
+def learned_texts(access: ContactAccess, record: "Optional[ContactRecord]", which: str, *, room: Room,
+                  group_use: bool = False) -> "List[str]":
+    """The text of each item of one learned list (``which``, as in :func:`learned_items`) that may be read
+    here. What was said in private comes first: the text these join is cut at a ceiling, and a group item
+    must not push a private one out. Not cut and not guarded: a prompt takes :func:`contact_memo_of`."""
+    items = learned_items(access, record, which)
+    _turn_place(room)                       # refused over an empty list too
+    return _readable_texts(items, room=room, group_use=group_use)
 
 
 # ── what a turn reads, guarded ───────────────────────────────────────────────────────────────────
@@ -235,8 +234,7 @@ def _up_to(text: str, most: int) -> str:
 
 
 def _known(access: ContactAccess, record: "Optional[ContactRecord]", linked: "Iterable[ContactRecord]",
-           team: "Callable[[Optional[ContactRecord]], str]", learned: str, *, room: Room,
-           guard: Guard, max_chars: int, group_use: bool) -> str:
+           team: str, learned: str, *, room: Room, guard: Guard, max_chars: int, group_use: bool) -> str:
     """The team's text and the learned items of each record, as one guarded text."""
     if not callable(guard):
         raise PromptGuardError("a guard is required")
@@ -248,8 +246,9 @@ def _known(access: ContactAccess, record: "Optional[ContactRecord]", linked: "It
     parts: "List[str]" = []
     for row in rows:
         if place is None:                   # the team wrote about the person, not for the room
-            parts.append(team(row))
-        parts += learned_texts(getattr(row, learned, None), room=room, group_use=group_use)
+            parts.append(text_of(getattr(row, team, None)))
+        items = well_formed_items(getattr(row, learned, None))
+        parts += _readable_texts(items, room=room, group_use=group_use)
     joined = _up_to(". ".join(part for part in parts if part), max_chars)
     return _guarded(guard, joined) if joined else ""
 
@@ -269,7 +268,7 @@ def contact_memo_of(access: ContactAccess, record: "Optional[ContactRecord]", *,
     ``linked`` are the records of the SAME person under their other ids (another channel). The host says
     they are the same person; nothing here can check it. One of another company is left out, and so is
     ``record`` when it is not the one ``access`` asks about."""
-    return _known(access, record, linked, stored_memo, "memo_learned", room=room, guard=guard,
+    return _known(access, record, linked, "memo", MEMO_LEARNED, room=room, guard=guard,
                   max_chars=max_chars, group_use=group_use)
 
 
@@ -277,7 +276,7 @@ def contact_affinity_of(access: ContactAccess, record: "Optional[ContactRecord]"
                         guard: Guard, max_chars: int, group_use: bool = False,
                         linked: "Iterable[ContactRecord]" = ()) -> str:
     """The topics a turn may know the person enjoys. Every argument as in :func:`contact_memo_of`."""
-    return _known(access, record, linked, team_affinity, "affinity_learned", room=room, guard=guard,
+    return _known(access, record, linked, "affinity", AFFINITY_LEARNED, room=room, guard=guard,
                   max_chars=max_chars, group_use=group_use)
 
 
@@ -338,7 +337,7 @@ def contact_block(text: str, *, wording: BlockWording, guard: Guard, max_chars: 
     if not callable(guard) or guard is guarded_when_rendered:
         raise PromptGuardError("a guard is required")
     whole(max_chars, "max_chars")
-    raw = _own(_up_to(_text(text), max_chars), wording)
+    raw = _own(_up_to(text_of(text), max_chars), wording)
     body = _own(_guarded(guard, raw), wording) if raw else ""
     if not body:
         return ""
@@ -492,6 +491,8 @@ def redact_memo_in_reply(reply: str, memo: str, *, quoted: Quoted, fallback: str
 
 
 __all__ = [
+    "AFFINITY_LEARNED",
+    "MEMO_LEARNED",
     "ORIGIN_GROUP",
     "ORIGIN_PRIVATE",
     "PRIVATE_CHAT",

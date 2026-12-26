@@ -1,9 +1,14 @@
 """
 cogno_persona.contact.access — whose data a call is about, and who is asking.
 
-What a company keeps about a person is personal data, so no function of this package answers without
-three things: the company, the person, and a role the host allows. They travel together as one
-:class:`ContactAccess`, which none of the functions has a default for.
+What a company keeps about a person is personal data, so whatever reads, writes or forgets a stored record
+starts with three things: the company, the person, and a role the host allows. They travel together as one
+:class:`ContactAccess`, which none of these functions has a default for.
+
+A function of this package that takes none hands out no text of a record. It answers a yes or no, a place
+or digests about what its caller already holds (``learned_item_readable``, ``learned_place``,
+``learned_tombstones``, ``learns_from_groups``, ``checked_record``), or it works on days, or on a text that
+one of the others had answered (``contact_block``, ``redact_memo_in_reply``).
 
 **Every doubt is a refusal.** An empty company or person is nobody, never "all of them". A role check
 that is missing, that raises, or that answers anything other than the literal ``True`` refuses. A row

@@ -13,6 +13,8 @@ import pytest
 from cogno_persona.contact import memo as notes
 from cogno_persona.contact.access import ContactAccess, ContactRefused
 from cogno_persona.contact.memo import (
+    AFFINITY_LEARNED,
+    MEMO_LEARNED,
     PRIVATE_CHAT,
     BlockWording,
     ContactRecord,
@@ -92,15 +94,15 @@ EVERYTHING = {"guard": guard, "max_chars": 500, "group_use": True}
 
 
 def test_the_teams_two_texts_come_back_stripped():
-    assert stored_memo(RECORD) == "Calls at dawn"
-    assert team_affinity(RECORD) == "old maps"
+    assert stored_memo(who(), RECORD) == "Calls at dawn"
+    assert team_affinity(who(), RECORD) == "old maps"
 
 
 @pytest.mark.parametrize("value", [None, 5, ["a memo"], "   "], ids=["none", "a number", "a list", "blank"])
 def test_a_text_that_is_not_one_is_no_text(value):
     record = replace(RECORD, memo=value, affinity=value)
-    assert (stored_memo(record), team_affinity(record)) == ("", "")
-    assert (stored_memo(None), team_affinity(None)) == ("", "")
+    for row in (record, None):
+        assert (stored_memo(who(), row), team_affinity(who(), row)) == ("", "")
 
 
 def test_nothing_that_is_kept_is_in_a_repr():
@@ -115,26 +117,61 @@ def test_what_was_read_cannot_be_changed_in_place(value, name):
         setattr(value, name, "other")
 
 
+AS_IT_WAS_WRITTEN = {
+    "the memo": stored_memo, "the affinity": team_affinity,
+    "the items": lambda access, record: learned_items(access, record, MEMO_LEARNED),
+    "the texts": lambda access, record: learned_texts(access, record, AFFINITY_LEARNED, room=PRIVATE_CHAT),
+}
+
+
+@pytest.mark.parametrize("read", AS_IT_WAS_WRITTEN.values(), ids=list(AS_IT_WAS_WRITTEN))
+def test_what_is_read_as_it_was_written_asks_whose_it_is_and_who_asks(read):
+    assert read(who(), RECORD)
+    for other in (who(tenant=ORCHARD), who(person="p-18")):
+        assert not read(other, RECORD)
+    for allowed in (False, 1, None):
+        with pytest.raises(ContactRefused, match="^role_refused$"):
+            read(who(allowed=allowed), RECORD)
+        with pytest.raises(ContactRefused, match="^role_refused$"):
+            read(who(allowed=allowed), None)
+
+
+def test_a_learned_list_is_one_of_two():
+    for which in ("memo", "person_id", "learned_tombstones", None, ""):
+        with pytest.raises(ValueError, match="^a learned list is memo_learned or affinity_learned$"):
+            learned_items(who(), RECORD, which)
+        with pytest.raises(ValueError, match="^a learned list is memo_learned or affinity_learned$"):
+            learned_texts(who(), RECORD, which, room=PRIVATE_CHAT)
+
+
+def items_of(raw, which=MEMO_LEARNED):
+    return learned_items(who(), ContactRecord(HARBOR, "p-17", **{which: raw}), which)
+
+
+def texts_of(raw, **where):
+    return learned_texts(who(), replace(RECORD, memo_learned=raw), MEMO_LEARNED, **where)
+
+
 def test_an_item_keeps_its_known_fields_and_is_a_copy():
     full = item(" knits ", persona_id="GUIDE", origin="group", room="room-a", edited_by="Iris", edited_at=2.5)
     stored = [{**full, "colour": "green"}]
-    read = learned_items(stored)
+    read = items_of(stored)
     assert read == [{**full, "text": "knits"}]
     read[0]["text"] = "changed"
     assert stored[0]["text"] == " knits "
 
 
 def test_an_item_with_little_in_it_still_has_the_shared_fields():
-    assert learned_items([{"text": "knits", "persona_id": "", "room": 4, "edited_by": None}]) == [
+    assert items_of([{"text": "knits", "persona_id": "", "room": 4, "edited_by": None}]) == [
         {"id": "", "text": "knits", "at": None, "origin_sha": ""}]
-    assert learned_items(({"text": "knits", "id": 12},))[0]["id"] == "12"
+    assert items_of(({"text": "knits", "id": 12},), AFFINITY_LEARNED)[0]["id"] == "12"
 
 
 @pytest.mark.parametrize("raw", [None, "knits", {"text": "knits"}, [], [None, "knits", {}, {"text": " "},
                                                                       {"text": 3}]],
                          ids=["none", "a text", "one object", "empty", "no item is well formed"])
 def test_what_is_not_an_item_is_left_out(raw):
-    assert learned_items(raw) == []
+    assert items_of(raw) == items_of(raw, AFFINITY_LEARNED) == []
 
 
 def test_the_digests_of_deleted_items():
@@ -191,8 +228,8 @@ def test_a_group_that_does_not_know_its_room_reads_nothing():
 def test_a_turn_that_does_not_say_where_it_is_is_refused(room):
     """An id the channel could not name is ``None``, and it must not be read as the private chat."""
     for call in (lambda: learned_item_readable(PLACES["private"], room=room, group_use=True),
-                 lambda: learned_texts(RECORD.memo_learned, room=room, group_use=True),
-                 lambda: learned_texts([], room=room),
+                 lambda: texts_of(RECORD.memo_learned, room=room, group_use=True),
+                 lambda: texts_of([], room=room),
                  lambda: contact_memo_of(who(), RECORD, room=room, **EVERYTHING),
                  lambda: contact_affinity_of(who(), None, room=room, **EVERYTHING)):
         with pytest.raises(ContactRefused, match="^no_room$"):
@@ -213,7 +250,7 @@ def test_without_the_companys_permission_a_group_item_is_read_nowhere(permission
 
 def test_the_permission_is_off_when_nobody_says():
     assert readable(room=PRIVATE_CHAT) == {"private", "older", "unknown"}
-    assert learned_texts(RECORD.memo_learned, room=PRIVATE_CHAT) == ["wants short answers"]
+    assert texts_of(RECORD.memo_learned, room=PRIVATE_CHAT) == ["wants short answers"]
     for read, alone in ((contact_memo_of, "Calls at dawn. wants short answers"),
                         (contact_affinity_of, "old maps. grows figs")):
         assert read(who(), RECORD, room=PRIVATE_CHAT, guard=guard, max_chars=500) == alone
@@ -230,9 +267,9 @@ def test_the_place_of_an_item():
 
 
 def test_what_was_said_in_private_comes_first():
-    assert learned_texts(RECORD.affinity_learned, room=PRIVATE_CHAT, group_use=True) == [
+    assert learned_texts(who(), RECORD, AFFINITY_LEARNED, room=PRIVATE_CHAT, group_use=True) == [
         "grows figs", "plays the oboe"]
-    assert learned_texts(RECORD.memo_learned, room="room-b", group_use=True) == ["arrives late"]
+    assert texts_of(RECORD.memo_learned, room="room-b", group_use=True) == ["arrives late"]
 
 
 # ── what a turn reads ────────────────────────────────────────────────────────────────────────────
