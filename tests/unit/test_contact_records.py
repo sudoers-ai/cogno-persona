@@ -1,0 +1,386 @@
+"""The store of what is kept about a person: reading, writing inside limits, and forgetting."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from dataclasses import FrozenInstanceError, fields, replace
+
+import pytest
+
+from cogno_persona.contact.access import FORGET, READ, WRITE, ContactAccess, ContactRefused
+from cogno_persona.contact.memo import ContactRecord
+from cogno_persona.contact.records import (
+    FORGET_PARTS,
+    RECORD,
+    UNREMOVED_REASONS,
+    ContactRecordStore,
+    ContactStoreError,
+    Forgotten,
+    InMemoryContactRecordStore,
+    ListLimits,
+    RecordLimits,
+    Unremoved,
+    checked_record,
+    forget_person,
+    read_record,
+    write_record,
+)
+
+HARBOR, ORCHARD = "harbor", "orchard"          # two companies
+SECRET = "keeps-bees-behind-the-lighthouse"
+PARTS = ("memo", "affinity", "memo_learned", "affinity_learned", "learned_tombstones", "no_group_learning")
+
+
+def who(*allowed, tenant=HARBOR, person="p-17"):
+    return ContactAccess(tenant, person, "CLERK", lambda role, action: action in allowed)
+
+
+def item(text="knits", **more):
+    return {"id": "i-1", "text": text, "at": 3.5, "origin_sha": "d-1", **more}
+
+
+LIMITS = RecordLimits(memo_chars=60, affinity_chars=20, memo_learned=ListLimits(2, 12),
+                      affinity_learned=ListLimits(3, 30), item_chars=10, places=2, tombstones=2)
+
+FULL = ContactRecord(HARBOR, "p-17", memo=SECRET, affinity="old maps", memo_learned=[item("late")],
+                     affinity_learned=[item("figs")], learned_tombstones=["d-0"], no_group_learning=True)
+
+
+async def kept(*rows):
+    store = InMemoryContactRecordStore()
+    for row in rows:
+        assert await store.replace(None, row) is True
+    return store
+
+
+# ── reading ──────────────────────────────────────────────────────────────────────────────────────
+
+
+async def test_one_company_never_reads_anothers_person():
+    theirs = ContactRecord(ORCHARD, "p-17", memo="another company's")
+    neighbour = ContactRecord(HARBOR, "p-18", memo="another person's")
+    store = await kept(FULL, theirs, neighbour)
+    assert await read_record(who(READ), store) == FULL
+    assert await read_record(who(READ, tenant=ORCHARD), store) == theirs
+    assert await read_record(who(READ, person="p-18"), store) == neighbour
+    assert await read_record(who(READ, tenant=ORCHARD, person="p-18"), store) is None
+
+
+@pytest.mark.parametrize("answer", [replace(FULL, tenant_id=ORCHARD), replace(FULL, person_id="p-18"), None],
+                         ids=["another company", "another person", "nothing"])
+async def test_what_a_store_answers_for_somebody_else_is_not_an_answer(answer):
+    class Mixed(InMemoryContactRecordStore):
+        async def get(self, tenant_id, person_id):
+            return answer
+    assert await read_record(who(READ), Mixed()) is None
+
+
+async def test_each_door_asks_its_own_action_before_it_touches_the_store():
+    class Closed:
+        def __getattr__(self, name):
+            raise AssertionError("the store was touched")
+    for door, others in ((lambda a: read_record(a, Closed()), (WRITE, FORGET)),
+                         (lambda a: write_record(a, Closed(), FULL, before=None, limits=LIMITS), (READ, FORGET)),
+                         (lambda a: forget_person(a, Closed()), (READ, WRITE))):
+        with pytest.raises(ContactRefused, match="^role_refused$"):
+            await door(who(*others))
+
+
+async def test_the_memory_store_hands_out_copies():
+    store = await kept(FULL)
+    first = await store.get(HARBOR, "p-17")
+    first.memo_learned[0]["text"] = "changed"
+    assert await store.get(HARBOR, "p-17") == FULL
+    mine = replace(FULL, person_id="p-19", affinity_learned=[item("figs")])
+    await store.replace(None, mine)
+    mine.affinity_learned[0]["text"] = "changed"
+    assert (await store.get(HARBOR, "p-19")).affinity_learned == [item("figs")]
+    assert isinstance(store, ContactRecordStore)
+
+
+@pytest.mark.parametrize("row", [ContactRecord("", "p-17"), ContactRecord(HARBOR, " ")],
+                         ids=["no company", "no person"])
+async def test_the_memory_store_keeps_nothing_of_nobody(row):
+    with pytest.raises(ValueError, match="^a record needs a tenant_id and a person_id$"):
+        await InMemoryContactRecordStore().replace(None, row)
+
+
+# ── writing ──────────────────────────────────────────────────────────────────────────────────────
+
+
+async def test_a_write_replaces_the_record_that_was_read():
+    store = await kept(FULL)
+    after = replace(FULL, memo="prefers mornings")
+    assert await write_record(who(WRITE), store, after, before=FULL, limits=LIMITS) is True
+    assert await store.get(HARBOR, "p-17") == after
+
+
+async def test_a_first_write_needs_an_empty_place():
+    store = InMemoryContactRecordStore()
+    assert await write_record(who(WRITE), store, FULL, before=None, limits=LIMITS) is True
+    assert await write_record(who(WRITE), store, replace(FULL, memo="x"), before=None, limits=LIMITS) is False
+    assert await store.get(HARBOR, "p-17") == FULL
+
+
+async def test_the_second_of_two_writers_does_not_erase_the_first():
+    store = await kept(FULL)
+    first, second = replace(FULL, memo="one"), replace(FULL, memo="two")
+    assert await write_record(who(WRITE), store, first, before=FULL, limits=LIMITS) is True
+    assert await write_record(who(WRITE), store, second, before=FULL, limits=LIMITS) is False
+    assert (await store.get(HARBOR, "p-17")).memo == "one"
+
+
+async def test_who_was_reading_while_the_person_was_forgotten_does_not_bring_them_back():
+    store = await kept(FULL)
+    read = await read_record(who(READ), store)
+    assert (await forget_person(who(FORGET), store)).complete
+    late = replace(read, memo="written late")
+    assert await write_record(who(WRITE), store, late, before=read, limits=LIMITS) is False
+    assert await store.get(HARBOR, "p-17") is None
+
+
+@pytest.mark.parametrize("record, before", [
+    (replace(FULL, tenant_id=ORCHARD), None), (replace(FULL, person_id="p-18"), None),
+    (FULL, replace(FULL, tenant_id=ORCHARD)), (FULL, replace(FULL, person_id="p-18")),
+], ids=["to another company", "to another person", "over another company's", "over another person's"])
+async def test_a_write_about_somebody_else_is_refused(record, before):
+    store = InMemoryContactRecordStore()
+    with pytest.raises(ContactRefused, match="^another_contact$"):
+        await write_record(who(WRITE), store, record, before=before, limits=LIMITS)
+    assert store._by_key == {}
+
+
+@pytest.mark.parametrize("answer", [None, 1, "UPDATE 0"], ids=["none", "one", "a text"])
+async def test_only_the_literal_true_of_a_store_is_a_write(answer):
+    class Vague(InMemoryContactRecordStore):
+        async def replace(self, before, after):
+            return answer
+    assert await write_record(who(WRITE), Vague(), FULL, before=None, limits=LIMITS) is False
+
+
+async def test_a_store_that_fails_is_named_by_its_class_alone():
+    """The error of a database quotes the row, and the row is about a person."""
+    class Broken(InMemoryContactRecordStore):
+        async def get(self, tenant_id, person_id):
+            raise ConnectionError(SECRET)
+
+        async def replace(self, before, after):
+            raise TimeoutError(after.memo)
+    for call, name in ((read_record(who(READ), Broken()), "ConnectionError"),
+                       (write_record(who(WRITE), Broken(), FULL, before=None, limits=LIMITS), "TimeoutError")):
+        with pytest.raises(ContactStoreError) as error:
+            await call
+        assert str(error.value) == f"the store raised {name}"
+        assert error.value.__context__ is None and error.value.__cause__ is None
+
+
+async def test_a_record_over_its_limits_is_not_written():
+    store = await kept(FULL)
+    with pytest.raises(ValueError):
+        await write_record(who(WRITE), store, replace(FULL, memo="m" * 61), before=FULL, limits=LIMITS)
+    assert await store.get(HARBOR, "p-17") == FULL
+
+
+GROUP_A, GROUP_B, GROUP_C = ({"origin": "group", "room": f"room-{name}"} for name in "abc")
+
+
+@pytest.mark.parametrize("change", [
+    {"memo": "m" * 60, "affinity": "a" * 20},
+    {"memo_learned": [item("123456"), item("123456")]},
+    {"memo_learned": [item("123456"), item("123456"), item("123456", **GROUP_A), item("123456", **GROUP_A)]},
+    {"affinity_learned": [item("1234567890")] * 3},
+    {"affinity_learned": (item("a"),), "learned_tombstones": ("d-1", "d" * 200)},
+    {"memo_learned": [], "affinity_learned": [], "learned_tombstones": [], "no_group_learning": False},
+    {"memo_learned": [item(at=None), item("a", at=7, edited_at=8.5, edited_by="Iris")]},
+], ids=["the longest texts", "a full place", "two full places", "the longest items", "tuples", "nothing",
+        "the times"])
+def test_a_record_at_its_limits_is_kept(change):
+    record = replace(FULL, **change)
+    as_lists = {name: list(value) for name, value in change.items() if isinstance(value, tuple)}
+    assert checked_record(record, LIMITS) == replace(record, **as_lists)
+
+
+ONE_PLACE = "is over {} items or {} characters in one place"
+
+
+@pytest.mark.parametrize("change, message", [
+    ({"memo": "m" * 61}, "memo must be a text of up to 60 characters"),
+    ({"memo": None}, "memo must be a text of up to 60 characters"),
+    ({"affinity": "a" * 21}, "affinity must be a text of up to 20 characters"),
+    ({"no_group_learning": "false"}, "no_group_learning must be True or False"),
+    ({"no_group_learning": None}, "no_group_learning must be True or False"),
+    ({"learned_tombstones": ["d-1", "d-2", "d-3"]}, "learned_tombstones must be a list of up to 2 digests"),
+    ({"learned_tombstones": "d"}, "learned_tombstones must be a list of up to 2 digests"),
+    ({"learned_tombstones": [""]}, "learned_tombstones must be a list of up to 2 digests"),
+    ({"learned_tombstones": ["d" * 201]}, "learned_tombstones must be a list of up to 2 digests"),
+    ({"memo_learned": [item("a"), item("b"), item("c")]}, "memo_learned " + ONE_PLACE.format(2, 12)),
+    ({"memo_learned": [item("1234567"), item("123456")]}, "memo_learned " + ONE_PLACE.format(2, 12)),
+    ({"memo_learned": [item("a", **GROUP_A), item("b", **GROUP_A), item("c", **GROUP_A)]},
+     "memo_learned " + ONE_PLACE.format(2, 12)),
+    ({"affinity_learned": [item("a", **GROUP_A), item("b", **GROUP_B), item("c")]},
+     "affinity_learned holds items of more than 2 places"),
+    ({"affinity_learned": [item("a", **GROUP_A), item("b", **GROUP_B), item("c", **GROUP_C)]},
+     "affinity_learned holds items of more than 2 places"),
+    ({"affinity_learned": [item("12345678901")]}, "affinity_learned holds an item over 10 characters"),
+    ({"affinity_learned": [item("a", room="r" * 201)]},
+     "affinity_learned holds an item with a field over 200 characters"),
+    ({"affinity_learned": [item("a", id="i" * 201)]},
+     "affinity_learned holds an item with a field over 200 characters"),
+    ({"affinity_learned": [item("a"), {"text": " "}]}, "affinity_learned holds an item with no text"),
+    ({"affinity_learned": {"text": "a"}}, "affinity_learned must be a list"),
+    ({"affinity_learned": None}, "affinity_learned must be a list"),
+    ({"affinity_learned": [item("a", at=float("nan"))]},
+     "affinity_learned holds an item whose time is not a number"),
+    ({"affinity_learned": [item("a", at=True)]}, "affinity_learned holds an item whose time is not a number"),
+    ({"affinity_learned": [item("a", edited_at="today")]},
+     "affinity_learned holds an item whose time is not a number"),
+], ids=["a long memo", "no memo", "a long affinity", "a text for a switch", "none for a switch",
+        "many digests", "a text for a list", "a blank digest", "a long digest", "many items",
+        "many characters", "many items of a group", "a third place", "three groups", "a long item",
+        "a long room", "a long id", "a blank item", "an object for a list", "none for a list", "nan",
+        "a boolean time", "a text time"])
+def test_a_record_over_a_limit_is_refused_by_the_part_and_the_limit(change, message):
+    with pytest.raises(ValueError) as error:
+        checked_record(replace(FULL, **change), LIMITS)
+    assert str(error.value) == message
+
+
+def test_the_ceiling_of_an_id_is_not_the_ceiling_of_a_text():
+    wide = replace(LIMITS, item_chars=300, affinity_learned=ListLimits(1, 300))
+    record = replace(FULL, affinity_learned=[item("t" * 250, id="i" * 200)])
+    assert checked_record(record, wide) == record
+
+
+def test_a_refused_text_is_not_in_the_error():
+    for change in ({"memo": SECRET * 3}, {"memo_learned": [item(SECRET)]}, {"learned_tombstones": [SECRET] * 9}):
+        with pytest.raises(ValueError) as error:
+            checked_record(replace(FULL, **change), LIMITS)
+        assert SECRET not in str(error.value)
+
+
+def test_a_field_nobody_knows_is_not_stored():
+    done = checked_record(replace(FULL, memo_learned=[item("late", blob="x" * 9999)]), LIMITS)
+    assert done.memo_learned == [item("late")]
+
+
+@pytest.mark.parametrize("value, name", [
+    (LIMITS, "places"), (ListLimits(1, 1), "items"), (Unremoved("memo", "still_there"), "reason"),
+    (Forgotten(HARBOR, "p-17", (), ()), "not_removed"),
+], ids=["the limits", "the limits of a list", "what was left", "the answer"])
+def test_a_limit_and_an_answer_cannot_be_changed_in_place(value, name):
+    with pytest.raises(FrozenInstanceError):
+        setattr(value, name, ())
+
+
+@pytest.mark.parametrize("name", [f.name for f in fields(RecordLimits)])
+def test_no_limit_can_be_switched_off(name):
+    part = "items" if name.endswith("_learned") else name
+    for value in (0, -1, None, True, float("inf")):
+        with pytest.raises(ValueError, match=f"^{part} must be a whole number, 1 or more$"):
+            replace(LIMITS, **{name: ListLimits(value, 5) if part == "items" else value})
+        with pytest.raises(ValueError, match="^chars must be a whole number, 1 or more$"):
+            ListLimits(5, value)
+
+
+# ── forgetting ───────────────────────────────────────────────────────────────────────────────────
+
+
+class Flaky(InMemoryContactRecordStore):
+    """A store whose calls go wrong when told to. ``reads`` says how each look goes, in order."""
+
+    def __init__(self, *rows, reads=(), delete=None):
+        super().__init__()
+        self._by_key = {(row.tenant_id, row.person_id): row for row in rows}
+        self.reads, self.delete_as, self.deleted = list(reads), delete, []
+
+    async def get(self, tenant_id, person_id):
+        how = self.reads.pop(0) if self.reads else None
+        if how == "fails":
+            raise ConnectionError(SECRET)
+        return how or await super().get(tenant_id, person_id)
+
+    async def delete(self, tenant_id, person_id):
+        self.deleted.append((tenant_id, person_id))
+        if self.delete_as == "fails":
+            raise TimeoutError(SECRET)
+        if self.delete_as == "fails late":
+            await super().delete(tenant_id, person_id)
+            raise TimeoutError(SECRET)
+        if isinstance(self.delete_as, ContactRecord):
+            self._by_key[(tenant_id, person_id)] = self.delete_as
+        elif self.delete_as != "does nothing":
+            await super().delete(tenant_id, person_id)
+
+
+def test_the_parts_are_every_field_that_is_kept():
+    assert FORGET_PARTS == (*PARTS, RECORD) == (*PARTS, "record")
+    assert UNREMOVED_REASONS == ("delete_failed", "still_there", "unconfirmed", "another_contact")
+
+
+async def test_everything_about_the_person_goes_and_nothing_about_anybody_else():
+    theirs = ContactRecord(ORCHARD, "p-17", memo="another company's")
+    neighbour = ContactRecord(HARBOR, "p-18", memo="another person's")
+    store = await kept(FULL, theirs, neighbour)
+    done = await forget_person(who(FORGET), store)
+    assert done == Forgotten(HARBOR, "p-17", PARTS, ()) and done.complete
+    assert store._by_key == {(ORCHARD, "p-17"): theirs, (HARBOR, "p-18"): neighbour}
+
+
+@pytest.mark.parametrize("row, removed", [
+    (ContactRecord(HARBOR, "p-17", affinity="old maps"), ("affinity",)),
+    (ContactRecord(HARBOR, "p-17", no_group_learning=True), ("no_group_learning",)),
+    (ContactRecord(HARBOR, "p-17"), ()),
+    (None, ()),
+], ids=["one text", "the refusal", "an empty record", "no record"])
+async def test_only_what_held_something_is_said_to_be_removed(row, removed):
+    done = await forget_person(who(FORGET), await kept(*[row] if row else []))
+    assert (done.removed, done.not_removed, done.complete) == (removed, (), True)
+
+
+@pytest.mark.parametrize("store, removed, left", [
+    (Flaky(FULL, delete="fails"), (), [Unremoved(p, "delete_failed", "TimeoutError") for p in PARTS]),
+    (Flaky(FULL, delete="does nothing"), (), [Unremoved(p, "still_there") for p in PARTS]),
+    (Flaky(FULL, delete="fails late"), PARTS, []),
+    (Flaky(FULL, delete=ContactRecord(HARBOR, "p-17", affinity="old maps")),
+     tuple(p for p in PARTS if p != "affinity"), [Unremoved("affinity", "still_there")]),
+    (Flaky(FULL, delete=ContactRecord(HARBOR, "p-17")), PARTS, [Unremoved(RECORD, "still_there")]),
+    (Flaky(FULL, reads=["fails"]), (RECORD,), []),
+    (Flaky(FULL, reads=["fails"], delete="does nothing"), (), [Unremoved(p, "still_there") for p in PARTS]),
+    (Flaky(FULL, reads=[None, "fails"]), (), [Unremoved(RECORD, "unconfirmed", "ConnectionError")]),
+    (Flaky(FULL, reads=[None, "fails"], delete="fails"), (),
+     [Unremoved(RECORD, "unconfirmed", "TimeoutError")]),
+    (Flaky(FULL, reads=[None, replace(FULL, tenant_id=ORCHARD)]), (),
+     [Unremoved(RECORD, "another_contact")]),
+], ids=["the delete fails", "the delete does nothing", "the delete fails after it deleted", "one part stays",
+        "an empty row stays", "cannot be read first", "cannot be read, and stays", "cannot be read after",
+        "nothing works", "another record after"])
+async def test_what_was_not_removed_is_said_with_its_reason(store, removed, left):
+    done = await forget_person(who(FORGET), store)
+    assert (done.removed, list(done.not_removed), done.complete) == (removed, left, not left)
+    assert store.deleted == [(HARBOR, "p-17")]
+
+
+@pytest.mark.parametrize("row", [replace(FULL, tenant_id=ORCHARD), replace(FULL, person_id="p-18")],
+                         ids=["another company", "another person"])
+async def test_a_store_that_answers_somebody_else_is_not_asked_to_delete(row):
+    store = Flaky(FULL, reads=[row])
+    done = await forget_person(who(FORGET), store)
+    assert done.not_removed == (Unremoved(RECORD, "another_contact"),) and not done.complete
+    assert store.deleted == [] and store._by_key == {(HARBOR, "p-17"): FULL}
+
+
+async def test_a_failure_is_named_by_its_class_and_no_line_is_written(caplog):
+    with caplog.at_level(logging.DEBUG):
+        done = await forget_person(who(FORGET), Flaky(FULL, reads=[None, "fails"], delete="fails"))
+        await forget_person(who(FORGET), Flaky(FULL))
+    assert SECRET not in repr(done) and "p-17" not in repr(done)
+    assert caplog.records == []
+
+
+async def test_a_cancelled_forgetting_is_not_an_answer():
+    class Cancelled(Flaky):
+        async def delete(self, tenant_id, person_id):
+            raise asyncio.CancelledError
+    with pytest.raises(asyncio.CancelledError):
+        await forget_person(who(FORGET), Cancelled(FULL))
