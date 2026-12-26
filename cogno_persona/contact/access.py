@@ -28,8 +28,9 @@ ACTIONS = (READ, WRITE, FORGET)
 
 #: Every reason a call is refused. ``role_check_failed``: the host's check raised. ``another_contact``:
 #: the data handed in is of another person or company. ``not_a_contact``: the id is not a person's.
+#: ``no_room``: the call does not say in which room, or in the private chat, the text will be read.
 REFUSALS = ("no_company", "no_person", "role_refused", "role_check_failed", "another_contact",
-            "not_a_contact")
+            "not_a_contact", "no_room")
 
 
 class ContactRefused(Exception):

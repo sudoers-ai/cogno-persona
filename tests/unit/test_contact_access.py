@@ -124,7 +124,7 @@ def test_the_words_a_host_writes_its_rule_with():
 
 def test_every_reason_of_a_refusal_is_listed():
     assert REFUSALS == ("no_company", "no_person", "role_refused", "role_check_failed",
-                        "another_contact", "not_a_contact")
+                        "another_contact", "not_a_contact", "no_room")
 
 
 @pytest.mark.parametrize("value", [0, -1, True, 2.0, float("nan"), float("inf"), "3", None],

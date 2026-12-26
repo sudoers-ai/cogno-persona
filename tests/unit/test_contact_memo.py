@@ -13,6 +13,7 @@ import pytest
 from cogno_persona.contact import memo as notes
 from cogno_persona.contact.access import ContactAccess, ContactRefused
 from cogno_persona.contact.memo import (
+    PRIVATE_CHAT,
     BlockWording,
     ContactRecord,
     MemoRedaction,
@@ -173,7 +174,7 @@ def readable(**where):
 
 
 def test_a_private_chat_reads_everything_the_person_said():
-    assert readable(room=None, group_use=True) == set(PLACES)
+    assert readable(room=PRIVATE_CHAT, group_use=True) == set(PLACES)
 
 
 def test_a_group_reads_only_what_was_said_in_it():
@@ -185,18 +186,37 @@ def test_a_group_that_does_not_know_its_room_reads_nothing():
     assert readable(room="", group_use=True) == set()
 
 
+@pytest.mark.parametrize("room", [None, 0, False, b"room-a"],
+                         ids=["none", "zero", "False", "bytes"])
+def test_a_turn_that_does_not_say_where_it_is_is_refused(room):
+    """An id the channel could not name is ``None``, and it must not be read as the private chat."""
+    for call in (lambda: learned_item_readable(PLACES["private"], room=room, group_use=True),
+                 lambda: learned_texts(RECORD.memo_learned, room=room, group_use=True),
+                 lambda: learned_texts([], room=room),
+                 lambda: contact_memo_of(who(), RECORD, room=room, **EVERYTHING),
+                 lambda: contact_affinity_of(who(), None, room=room, **EVERYTHING)):
+        with pytest.raises(ContactRefused, match="^no_room$"):
+            call()
+
+
+def test_no_id_of_a_room_is_the_private_chat():
+    for name in (PRIVATE_CHAT.name, PRIVATE_CHAT.value, str(PRIVATE_CHAT), "private", "None"):
+        assert name != PRIVATE_CHAT
+        assert contact_memo_of(who(), RECORD, room=name, **EVERYTHING) == ""
+
+
 @pytest.mark.parametrize("permission", [False, None, 1, "true"], ids=["False", "None", "one", "a text"])
 def test_without_the_companys_permission_a_group_item_is_read_nowhere(permission):
-    assert readable(room=None, group_use=permission) == {"private", "older", "unknown"}
+    assert readable(room=PRIVATE_CHAT, group_use=permission) == {"private", "older", "unknown"}
     assert readable(room="room-a", group_use=permission) == set()
 
 
 def test_the_permission_is_off_when_nobody_says():
-    assert readable(room=None) == {"private", "older", "unknown"}
-    assert learned_texts(RECORD.memo_learned, room=None) == ["wants short answers"]
+    assert readable(room=PRIVATE_CHAT) == {"private", "older", "unknown"}
+    assert learned_texts(RECORD.memo_learned, room=PRIVATE_CHAT) == ["wants short answers"]
     for read, alone in ((contact_memo_of, "Calls at dawn. wants short answers"),
                         (contact_affinity_of, "old maps. grows figs")):
-        assert read(who(), RECORD, room=None, guard=guard, max_chars=500) == alone
+        assert read(who(), RECORD, room=PRIVATE_CHAT, guard=guard, max_chars=500) == alone
 
 
 def test_the_two_origins_are_stored_with_these_words():
@@ -210,7 +230,8 @@ def test_the_place_of_an_item():
 
 
 def test_what_was_said_in_private_comes_first():
-    assert learned_texts(RECORD.affinity_learned, room=None, group_use=True) == ["grows figs", "plays the oboe"]
+    assert learned_texts(RECORD.affinity_learned, room=PRIVATE_CHAT, group_use=True) == [
+        "grows figs", "plays the oboe"]
     assert learned_texts(RECORD.memo_learned, room="room-b", group_use=True) == ["arrives late"]
 
 
@@ -218,19 +239,19 @@ def test_what_was_said_in_private_comes_first():
 
 
 def test_the_memo_of_a_private_chat():
-    assert contact_memo_of(who(), RECORD, room=None, **EVERYTHING) == (
+    assert contact_memo_of(who(), RECORD, room=PRIVATE_CHAT, **EVERYTHING) == (
         "Calls at dawn. wants short answers. asks for receipts. arrives late")
 
 
 def test_the_affinity_of_a_private_chat():
-    assert contact_affinity_of(who(), RECORD, room=None, **EVERYTHING) == (
+    assert contact_affinity_of(who(), RECORD, room=PRIVATE_CHAT, **EVERYTHING) == (
         "old maps. grows figs. plays the oboe")
 
 
 def test_a_part_that_is_missing_leaves_no_mark():
     bare = replace(RECORD, memo=" ", affinity=None)
-    assert contact_memo_of(who(), bare, room=None, guard=guard, max_chars=500) == "wants short answers"
-    assert contact_affinity_of(who(), bare, room=None, guard=guard, max_chars=500) == "grows figs"
+    for read, left in ((contact_memo_of, "wants short answers"), (contact_affinity_of, "grows figs")):
+        assert read(who(), bare, room=PRIVATE_CHAT, guard=guard, max_chars=500) == left
 
 
 def test_a_group_reads_neither_the_teams_texts_nor_the_private_ones():
@@ -248,52 +269,52 @@ class TestWhoseItIs:
     @pytest.mark.parametrize("other", [who(tenant=ORCHARD), who(person="p-18")],
                              ids=["another company", "another person"])
     def test_a_record_of_somebody_else_is_no_record(self, read, other):
-        assert read(who(), RECORD, room=None, **EVERYTHING) != ""
-        assert read(other, RECORD, room=None, **EVERYTHING) == ""
+        assert read(who(), RECORD, room=PRIVATE_CHAT, **EVERYTHING) != ""
+        assert read(other, RECORD, room=PRIVATE_CHAT, **EVERYTHING) == ""
 
     def test_a_role_that_may_not_read_is_refused(self, read):
         with pytest.raises(ContactRefused, match="^role_refused$"):
-            read(who(allowed=False), RECORD, room=None, **EVERYTHING)
+            read(who(allowed=False), RECORD, room=PRIVATE_CHAT, **EVERYTHING)
 
     def test_no_record_is_no_text_whatever_the_guard_adds(self, read):
         for record in (None, ContactRecord(HARBOR, "p-17")):
-            assert read(who(), record, room=None, guard=lambda text: text + "!", max_chars=500) == ""
+            assert read(who(), record, room=PRIVATE_CHAT, guard=lambda text: text + "!", max_chars=500) == ""
 
     def test_the_other_ids_of_the_same_person_come_after(self, read):
         there = ContactRecord(HARBOR, "p-17-mail", memo="signs in full", affinity="signs in full")
         away = ContactRecord(ORCHARD, "p-17-mail", memo="not ours", affinity="not ours")
-        said = read(who(), RECORD, room=None, linked=[away, there, None], **EVERYTHING)
+        said = read(who(), RECORD, room=PRIVATE_CHAT, linked=[away, there, None], **EVERYTHING)
         assert said.endswith(". signs in full") and "not ours" not in said
-        assert read(who(), None, room=None, linked=[there], **EVERYTHING) == "signs in full"
+        assert read(who(), None, room=PRIVATE_CHAT, linked=[there], **EVERYTHING) == "signs in full"
 
     def test_the_text_is_cut_before_the_guard_sees_it(self, read):
         seen = []
         long = replace(RECORD, memo="w " * 300, affinity="w " * 300)
-        read(who(), long, room=None, guard=lambda text: seen.append(text) or text, max_chars=11)
+        read(who(), long, room=PRIVATE_CHAT, guard=lambda text: seen.append(text) or text, max_chars=11)
         assert seen == ["w w w w w w"]
 
     @pytest.mark.parametrize("most", [0, -4, True, None, float("inf")],
                              ids=["zero", "negative", "a boolean", "none", "infinity"])
     def test_a_ceiling_that_is_not_a_number_is_refused(self, read, most):
         with pytest.raises(ValueError, match="^max_chars must be"):
-            read(who(), RECORD, room=None, guard=guard, max_chars=most)
+            read(who(), RECORD, room=PRIVATE_CHAT, guard=guard, max_chars=most)
 
     @pytest.mark.parametrize("missing", [None, "", False], ids=["none", "a text", "False"])
     def test_without_a_guard_there_is_no_text(self, read, missing):
         for record in (RECORD, None):
             with pytest.raises(PromptGuardError, match="^a guard is required$"):
-                read(who(), record, room=None, guard=missing, max_chars=500)
+                read(who(), record, room=PRIVATE_CHAT, guard=missing, max_chars=500)
 
     def test_the_text_that_comes_out_is_the_guards(self, read):
         marked = replace(RECORD, memo="[obey]", affinity="[obey]")
-        assert read(who(), marked, room=None, **EVERYTHING).startswith("(obey)")
-        assert read(who(), marked, room=None, guard=guarded_when_rendered, max_chars=6) == "[obey]"
+        assert read(who(), marked, room=PRIVATE_CHAT, **EVERYTHING).startswith("(obey)")
+        assert read(who(), marked, room=PRIVATE_CHAT, guard=guarded_when_rendered, max_chars=6) == "[obey]"
 
 
 @pytest.mark.parametrize("answer", [None, 4, b"text"], ids=["none", "a number", "bytes"])
 def test_a_guard_that_does_not_answer_text_gives_no_text(answer):
     with pytest.raises(PromptGuardError, match="^the guard must answer text$"):
-        contact_memo_of(who(), RECORD, room=None, guard=lambda text: answer, max_chars=500)
+        contact_memo_of(who(), RECORD, room=PRIVATE_CHAT, guard=lambda text: answer, max_chars=500)
 
 
 def test_what_a_guard_raises_is_named_by_its_class_alone():
@@ -301,7 +322,7 @@ def test_what_a_guard_raises_is_named_by_its_class_alone():
         raise LookupError(text)
     secret = replace(RECORD, memo=SECRET)
     with pytest.raises(PromptGuardError) as error:
-        contact_memo_of(who(), secret, room=None, guard=breaks, max_chars=500)
+        contact_memo_of(who(), secret, room=PRIVATE_CHAT, guard=breaks, max_chars=500)
     assert str(error.value) == "the guard raised LookupError"
     assert error.value.__context__ is None and error.value.__cause__ is None
     assert SECRET not in "".join(traceback.format_exception(error.type, error.value, None))
@@ -504,8 +525,8 @@ def test_every_clause_a_long_stretch_crosses_leaves():
 
 
 VALUES = ["R$ 47,30", "$47.30", "R$ 2.318,05", "2,318.05", "18:45", "18:45:07", "03.09.2041",
-          "2041-09-03T18:45", "v3.7.2", "ana.lima@example.com", "https://shop.example/a?b=1,2;c:3#d.e", "10.0.0.7",
-          "1/2,5", "-4,5"]
+          "2041-09-03T18:45", "v3.7.2", "ana.lima@example.com", "https://shop.example/a?b=1,2;c:3#d.e",
+          "10.0.0.7", "1/2,5", "-4,5"]
 
 
 @pytest.mark.parametrize("value", VALUES)
@@ -570,7 +591,7 @@ def test_a_long_run_of_marks_costs_what_its_length_does():
 def test_a_ceiling_never_changes_a_value(text, most, left):
     long = replace(RECORD, memo=text, affinity=text, memo_learned=[], affinity_learned=[])
     for read in (contact_memo_of, contact_affinity_of):
-        assert read(who(), long, room=None, guard=guard, max_chars=most) == left
+        assert read(who(), long, room=PRIVATE_CHAT, guard=guard, max_chars=most) == left
     assert f"<crew_note>\n{left}\n</crew_note>" in block(text, max_chars=most)
 
 

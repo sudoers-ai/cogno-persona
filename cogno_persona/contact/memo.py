@@ -27,11 +27,12 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from enum import Enum
 from typing import (Any, Callable, Collection, Dict, FrozenSet, Iterable, List, Mapping, Optional,
-                    Sequence, Tuple)
+                    Sequence, Tuple, Union)
 
 from cogno_persona.contact._checks import is_named, whole
-from cogno_persona.contact.access import READ, ContactAccess
+from cogno_persona.contact.access import READ, ContactAccess, ContactRefused
 
 #: ``guard(text)`` → the same text, safe inside a prompt.
 Guard = Callable[[str], str]
@@ -43,6 +44,18 @@ Quoted = Callable[[str, str], Iterable[Tuple[int, int]]]
 #: Where a learned item was said. An item with no origin, or an unknown one, is read as private.
 ORIGIN_PRIVATE = "private"
 ORIGIN_GROUP = "group"
+
+
+class PrivateChat(Enum):
+    """The type of :data:`PRIVATE_CHAT`. It is no text, so no room's id can be equal to it."""
+
+    PRIVATE_CHAT = "private chat"
+
+
+#: The ``room`` of a turn in the person's OWN private chat. It is said by this name and by nothing else.
+PRIVATE_CHAT = PrivateChat.PRIVATE_CHAT
+#: Where a turn is: a group's id, or :data:`PRIVATE_CHAT`. ``""`` is a group that does not know its id.
+Room = Union[str, PrivateChat]
 
 
 @dataclass(frozen=True)
@@ -127,36 +140,49 @@ def learns_from_groups(record: "Optional[ContactRecord]") -> bool:
 
 def learned_place(item: "Mapping[str, Any]") -> "Optional[str]":
     """Where an item was said: ``None`` for the private chat, the room's id for a group, ``""`` for a
-    group item that lost its room. An edit does not move it."""
+    group item that lost its room. An edit does not move it. This is the place of an item and not of a
+    turn: as a ``room``, ``None`` is refused."""
     return str(item.get("room") or "") if item.get("origin") == ORIGIN_GROUP else None
 
 
-def learned_item_readable(item: "Mapping[str, Any]", *, room: "Optional[str]",
-                          group_use: bool = False) -> bool:
+def _turn_place(room: Room) -> "Optional[str]":
+    """The place of a turn, as :func:`learned_place` writes one. What is neither a text nor
+    :data:`PRIVATE_CHAT` is a turn that does not say where it is, and that is no answer."""
+    if room is PRIVATE_CHAT:
+        return None
+    if not isinstance(room, str):
+        raise ContactRefused("no_room")
+    return room
+
+
+def learned_item_readable(item: "Mapping[str, Any]", *, room: Room, group_use: bool = False) -> bool:
     """May this item be read here? The one rule, and the only place it lives.
 
     * ``group_use`` is the company's permission to use what was said in groups. Unless it is the literal
       ``True``, an item said in a group is read nowhere.
-    * ``room=None`` is the person's OWN private chat: everything learned about them.
+    * ``room=PRIVATE_CHAT`` is the person's OWN private chat: everything learned about them.
     * ``room="<id>"`` is a turn in that group: only what was said in THAT group.
 
-    A group turn that does not know its room (``""``) reads nothing. An item with no origin, or an
-    unknown one, is private. So is one the team edited: its words are no longer what the person said in
-    front of the group."""
+    A group turn that does not know its room (``""``) reads nothing, and ``None`` is refused
+    (:class:`ContactRefused`, ``no_room``): an id that was not found must not open the private chat. An
+    item with no origin, or an unknown one, is private. So is one the team edited: its words are no
+    longer what the person said in front of the group."""
+    place = _turn_place(room)
     if item.get("origin") == ORIGIN_GROUP and group_use is not True:
         return False
-    if room is None:
+    if place is None:
         return True
-    if not room or item.get("origin") != ORIGIN_GROUP:
+    if not place or item.get("origin") != ORIGIN_GROUP:
         return False
     if item.get("edited_by") or item.get("edited_at") is not None:
         return False
-    return item.get("room") == room
+    return item.get("room") == place
 
 
-def learned_texts(raw: Any, *, room: "Optional[str]", group_use: bool = False) -> "List[str]":
+def learned_texts(raw: Any, *, room: Room, group_use: bool = False) -> "List[str]":
     """The text of each item of a stored list that may be read here. What was said in private comes
     first: the text these join is cut at a ceiling, and a group item must not push a private one out."""
+    _turn_place(room)                       # refused over an empty list too
     readable = [item for item in learned_items(raw)
                 if learned_item_readable(item, room=room, group_use=group_use)]
     return [item["text"] for item in sorted(readable, key=lambda item: learned_place(item) is not None)]
@@ -206,34 +232,36 @@ def _up_to(text: str, most: int) -> str:
 
 
 def _known(access: ContactAccess, record: "Optional[ContactRecord]", linked: "Iterable[ContactRecord]",
-           team: "Callable[[Optional[ContactRecord]], str]", learned: str, *, room: "Optional[str]",
+           team: "Callable[[Optional[ContactRecord]], str]", learned: str, *, room: Room,
            guard: Guard, max_chars: int, group_use: bool) -> str:
     """The team's text and the learned items of each record, as one guarded text."""
     if not callable(guard):
         raise PromptGuardError("a guard is required")
     whole(max_chars, "max_chars")
     access.require(READ)
+    place = _turn_place(room)
     rows = [row for row in (record,) if access.owns(row)]
     rows += [row for row in linked if getattr(row, "tenant_id", None) == access.tenant_id]
     parts: "List[str]" = []
     for row in rows:
-        if room is None:                    # the team wrote about the person, not for the room
+        if place is None:                   # the team wrote about the person, not for the room
             parts.append(team(row))
         parts += learned_texts(getattr(row, learned, None), room=room, group_use=group_use)
     joined = _up_to(". ".join(part for part in parts if part), max_chars)
     return _guarded(guard, joined) if joined else ""
 
 
-def contact_memo_of(access: ContactAccess, record: "Optional[ContactRecord]", *, room: "Optional[str]",
+def contact_memo_of(access: ContactAccess, record: "Optional[ContactRecord]", *, room: Room,
                     guard: Guard, max_chars: int, group_use: bool = False,
                     linked: "Iterable[ContactRecord]" = ()) -> str:
     """The memo a turn may read: the team's, and after it the learned items. ``""`` when there is none.
 
     It is context and is never said, so keep what this returns for :func:`redact_memo_in_reply`.
 
-    ``room`` is required because forgetting it would show a group what was said in private: ``None`` is
-    the person's own private chat, and a room's id reads only what was learned in that room. ``max_chars``
-    cuts the text at the end of a word, before the guard sees it.
+    ``room`` is required because forgetting it would show a group what was said in private:
+    :data:`PRIVATE_CHAT` is the person's own private chat, a room's id reads only what was learned in that
+    room, and ``None`` is refused. ``max_chars`` cuts the text at the end of a word, before the guard sees
+    it.
 
     ``linked`` are the records of the SAME person under their other ids (another channel). The host says
     they are the same person; nothing here can check it. One of another company is left out, and so is
@@ -242,8 +270,8 @@ def contact_memo_of(access: ContactAccess, record: "Optional[ContactRecord]", *,
                   max_chars=max_chars, group_use=group_use)
 
 
-def contact_affinity_of(access: ContactAccess, record: "Optional[ContactRecord]", *,
-                        room: "Optional[str]", guard: Guard, max_chars: int, group_use: bool = False,
+def contact_affinity_of(access: ContactAccess, record: "Optional[ContactRecord]", *, room: Room,
+                        guard: Guard, max_chars: int, group_use: bool = False,
                         linked: "Iterable[ContactRecord]" = ()) -> str:
     """The topics a turn may know the person enjoys. Every argument as in :func:`contact_memo_of`."""
     return _known(access, record, linked, team_affinity, "affinity_learned", room=room, guard=guard,
@@ -443,11 +471,14 @@ def redact_memo_in_reply(reply: str, memo: str, *, quoted: Quoted, fallback: str
 __all__ = [
     "ORIGIN_GROUP",
     "ORIGIN_PRIVATE",
+    "PRIVATE_CHAT",
     "BlockWording",
     "ContactRecord",
     "MemoRedaction",
     "NoteCheckError",
+    "PrivateChat",
     "PromptGuardError",
+    "Room",
     "affinity_words_in",
     "contact_affinity_of",
     "contact_block",
