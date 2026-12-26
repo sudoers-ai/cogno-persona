@@ -354,6 +354,90 @@ view = await set_engage_texts(store, tenant_id, persona_id, {"greeting": "Say go
 `merge` is where a line is refused, one longer than `max_chars` included: the library only repeats that
 number for your screen. Raise an error of your own that carries a reason, never the line.
 
+## 5-quater. What you remember about one person
+
+Whatever reads, writes or forgets a stored record in `cogno_persona.contact` starts with a `ContactAccess`:
+
+```python
+access = ContactAccess(row.tenant_id, row.person_id, role,
+                       allows=lambda role, action: action in RULE.get(role, ()))
+```
+
+- The company and the person are those of the row you read for THIS turn or request, never fixed values: the
+  library compares them with the record, and a pair that is always the same makes that comparison say nothing.
+- `action` is `"read"`, `"write"` or `"forget"`. Answer a boolean out of your real rule: a `1`, a text or a
+  coroutine is a refusal, and `lambda role, action: True` is a check that nobody made.
+- A turn that reads the memo to answer the contact is a role too: give it a name of its own, that may read
+  and not forget. A refusal is a `ContactRefused`; catch it where you turn it into a status code.
+
+**`ContactRecordStore`** — one record per `(tenant_id, person_id)`, and a forgetting mark.
+
+- `get` answers `None` when nothing is kept, and RAISES when it cannot tell. What a method raises reaches
+  you as a `ContactStoreError` with its class and no text, because a database error quotes the row: log the
+  rest inside your adapter, if your policy lets you.
+- `forget_mark` is a whole number that every `delete` makes larger, one with nothing to delete included. One
+  counter for each company is enough, and then nothing that is left names who was forgotten.
+- `replace(before, after, mark=…)` is ONE transaction of your database: it writes only while the row still
+  equals `before` and the mark is still `mark`. Lock the row of the mark (`SELECT … FOR SHARE`) before you
+  write: a check without the lock lets a `delete` pass between the two.
+- `delete` removes every part and moves the mark, in one transaction, the mark first. If the record is some
+  columns of a bigger row, clear them all; `get` must then answer `None`.
+
+**A turn.** Read once, then ask for the text of this place:
+
+```python
+kept = await read_record(access, store)
+place = PRIVATE_CHAT if turn.is_private else turn.room_id
+memo = contact_memo_of(access, kept.record, room=place, guard=your_prompt_guard, max_chars=4000,
+                       group_use=company_allows_group_learning)
+prompt += contact_block(memo, wording=YOUR_WORDING, guard=your_prompt_guard, max_chars=4000)
+```
+
+- `PRIVATE_CHAT` says "this is the person's own private chat", and opens everything they said in private.
+  Pass it only when you know that the turn is one. On a group turn pass the room's id: when the channel did
+  not name it, `None` is refused (`no_room`) and `""` reads nothing.
+- A prompt that is read by somebody else (a task that writes to a group, or to a third person) takes no memo
+  of whoever asked for it: leave the block out.
+- `linked=` takes the records of the same person under their other ids, each with its own id. Only you know
+  that two ids are one person; link them after the person proved it, never because two names look alike.
+- `guarded_when_rendered` is a guard that guards nothing, for a renderer of your own that guards later.
+  `contact_block` refuses it.
+- The words of the header in `YOUR_WORDING` are taken out of the memo, so that it cannot open a block of its
+  own. Make it a line that nobody writes in a note.
+- Keep `memo` for the way out. `redact_memo_in_reply(reply, memo, quoted=…, fallback=…, min_words_left=…)`
+  is the last thing that touches the reply. `NoteCheckError` means that the reply was not checked: do not
+  send it.
+- `stored_memo`, `team_affinity`, `learned_items` and `learned_texts` are for a screen or a trace: they ask
+  who is asking, and they neither cut nor guard.
+
+**Writing and learning.** Read, decide, and write over what you read:
+
+```python
+kept = await read_record(access, store)                  # BEFORE the model is called
+new = your_new_record(kept.record)                       # it may take seconds
+done = await write_record(access, store, new, before=kept, limits=YOUR_LIMITS)
+```
+
+`False` means that nothing was written: somebody else wrote, or the mark moved. Read again and decide again,
+and do not learn again from what was said before the new reading: the person may have asked you to forget it.
+Nothing here writes an item by itself. `learns_from_groups(record)` answers whether the person may be learned
+from in a group; ask it before you call a model.
+
+**Forgetting.** `forget_person` answers a `Forgotten`, and only a `complete` one is true:
+
+| `state` | What it means | What to do |
+|---|---|---|
+| `complete` | the delete ended well and nothing is there | tell the person it is done |
+| `unconfirmed` | the delete raised, or the store could not be read afterwards | say it is not done yet, and try again |
+| `incomplete` | something is still there: `not_removed` names each part and why | the same, and look at the store |
+
+It covers this record. What you derive and store on your side (a computed profile, a summary, a log) is yours
+to forget, and so is the same person under another id.
+
+**`profile` and `attention`** compute and store nothing. Give each `WrittenMessage` the company and the
+person of its row: a message of somebody else in the list is not counted. A fold of yours that raises is a
+`HostFunctionError`, with the class of the error and no word of the message.
+
 ## 6. What cogno-persona does NOT do (host)
 
 - **DB/cache** for personas (you implement `PersonaStore`).
