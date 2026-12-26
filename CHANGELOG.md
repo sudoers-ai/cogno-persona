@@ -51,6 +51,24 @@
   a trace, never the text. Every sentence a model reads (`union_rule`, `mark`, `FactsWording`) is
   a parameter with no default, and so are the digest and `sanitize`, the host's prompt guard, which
   every string of the tenant's goes through before it reaches the block.
+- **`cogno_persona.flows.workflows`: the chain of hand-offs a conversation follows, as data.** A
+  `Workflow` is the header and its `WorkflowStep` rows are the steps: personas, and at the end, if the
+  company wants, a room of people. `validate_workflow` answers every reason it refuses, out of a closed
+  list, and never raises over a step of the wrong types; the longest prompt and how many hand-offs a
+  chain may allow are required arguments. `effective_workflow_id` says whose chain a contact follows:
+  their own, or the company's base one for the `roles` the host names (capitals and the spaces around a
+  role make no difference). `WorkflowStore` holds a company's chains and the shared ones
+  (`GLOBAL_SCOPE`), which a read reaches after the company's own; `WorkflowGroupStore` holds the room
+  each company chose. `step_group_ref` and `resolve_step_groups` answer which room takes over; a choice
+  that cannot be read is no room, never the one written on the step. In-memory stores of both. New
+  event `flow_group_read_failed` (WARNING), with the exception's class and never its text.
+- **`cogno_persona.flows.tenant_personas`: one company's own settings for one persona.** The
+  `TenantPersona` row, the `TenantPersonaStore` port with an in-memory default, and the doors that change
+  a few fields and keep the rest: `set_persona_faces` (does the persona speak in a group without being
+  called) and `set_engage_texts` (the company's own words for the lines it uses there). No door creates
+  a row, a switch takes a boolean and nothing else, and a row the store answers for another company is
+  neither read nor written back. Which lines can be written, their defaults and what is refused are the
+  host's, given as `LineRules`.
 
 ## 0.1.2 — 2026-12-15
 

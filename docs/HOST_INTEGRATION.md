@@ -294,6 +294,66 @@ not arbitrate** two personas claiming the same domain — that is your catalogue
 and a lib refusing a host's catalogue over a rule only the host can state would be the
 wrong layer saying no.
 
+## 5-ter. A chain of hand-offs, and a company's own row of a persona
+
+`cogno_persona.flows` has three ports for what you keep in your database. Implement them over it; the
+in-memory stores are for tests and development.
+
+**`WorkflowStore`** — a header and its steps, keyed by `(tenant_id, workflow_id)`.
+
+- `save` replaces every step in ONE transaction. Call `check_steps_belong(wf, steps)` before it opens.
+- `get` reads the company's own row first, then the row of `GLOBAL_SCOPE`, and nothing for an empty
+  company id. `list` is one scope only.
+- A row of `GLOBAL_SCOPE` is read by every company, so only whoever runs the deployment may write one.
+  The library cannot know who is asking: check it at your route, and use `is_global_workflow_id` to keep
+  a shared id out of the doors that edit a company's own rows.
+- Validate before you save. `validate_workflow(wf, steps, longest_prompt=…, handoffs=(fewest, most))`
+  reads the shape; whether a persona exists and a room is the company's are yours to check. For a shared
+  chain, a step of people has no room to validate: hand the validator a copy with a placeholder in
+  `group_ref`, and save the step without one.
+
+**`WorkflowGroupStore`** — the room each company chose, keyed by `(tenant_id, workflow_id, position)`.
+
+- `get_ref` answers `None` only when nothing was chosen, and then the room written on the company's own
+  step is used, if there is one. It RAISES when it cannot tell: the step has no room, not even the one
+  written on it, and `flow_group_read_failed` is logged. That line is what tells a failed read from a
+  room nobody chose: `without_room` below lists both.
+- `delete_workflow` forgets every company's choice and is for a shared chain that is being deleted. For a
+  company's own chain call `delete_workflow_for_tenant`.
+
+On a turn, resolve once and pass the result on: every reader of `step.group_ref` reads the resolved step.
+
+```python
+wid = effective_workflow_id(identity, tenant, roles=("VISITOR",))
+if wid:
+    wf, steps = await workflows.get(tenant_id, wid)
+    steps, without_room = await resolve_step_groups(rooms, tenant_id, wid, steps)
+    # wf is None: there is no such chain any more.
+    # without_room: the steps of people that have no room now. Hand no conversation to them.
+```
+
+`roles` names the contacts who enter by the company's base chain, and capitals make no difference. A role
+that is missing or unknown is in none of them: pass `role_of=` if you read such a contact as a visitor.
+
+`handoff_prompt` is text a company wrote. Put it in a prompt only through your prompt guard.
+
+**`TenantPersonaStore`** — the row a company keeps beside a persona of your catalogue. `upsert` writes the
+WHOLE row, so a form that saves it must send every field. `learning_rows` and `write_learning` are apart
+for that reason: a save of the form cannot erase them. `set_persona_faces` and `set_engage_texts` read the
+row, change their fields and write it back, with no lock between the two: the last writer wins.
+
+Some lines of a prompt may be written by the company in its own words. Which ones is yours to say, as
+`LineRules`:
+
+```python
+rules = LineRules(defaults={"greeting": "Say hello."}, after={"greeting": ""}, max_chars=500,
+                  own=your_reader_of_stored_lines, merge=your_validator_and_merger)
+view = await set_engage_texts(store, tenant_id, persona_id, {"greeting": "Say good morning."}, rules=rules)
+```
+
+`merge` is where a line is refused, one longer than `max_chars` included: the library only repeats that
+number for your screen. Raise an error of your own that carries a reason, never the line.
+
 ## 6. What cogno-persona does NOT do (host)
 
 - **DB/cache** for personas (you implement `PersonaStore`).
