@@ -347,17 +347,16 @@ def _one_company(tenant_id: Any) -> bool:
 
 
 async def step_group_ref(groups: "Optional[WorkflowGroupStore]", tenant_id: str, workflow_id: str,
-                         position: int, *, legacy_group_ref: str = "",
-                         step_ref_when_unreadable: bool = False) -> str:
+                         position: int, *, legacy_group_ref: str = "") -> str:
     """The room that takes over at a step of people, for one company; ``""`` is "no room".
 
     What the company chose wins. When it chose nothing, or ``groups`` is ``None``, the room written
     on its OWN step does (``legacy_group_ref``). A shared step has no room of its own: one written
     there would hand every company's contacts to one company's people, so it is not read.
 
-    When the choice cannot be read the answer is no room, because the company may have chosen another
-    one than its step says. ``step_ref_when_unreadable=True`` answers the step's room in that case:
-    a conversation may then reach people the company had taken out of the chain."""
+    When the choice cannot be read the answer is no room, and ``flow_group_read_failed`` is logged. The
+    room on the step is not used then: the company may have chosen another one, and a conversation would
+    reach people it had taken out of the chain."""
     if not _one_company(tenant_id):
         return ""
     own = "" if is_global_workflow_id(workflow_id) else str(legacy_group_ref or "").strip()
@@ -369,14 +368,14 @@ async def step_group_ref(groups: "Optional[WorkflowGroupStore]", tenant_id: str,
             raise TypeError("a room reference is text")
     except Exception as exc:  # noqa: BLE001 — a store that cannot answer never costs the turn
         logger.warning("event=flow_group_read_failed error=%s", type(exc).__name__)
-        return own if step_ref_when_unreadable is True else ""
+        return ""
     return chosen.strip() if chosen else own
 
 
 async def resolve_step_groups(groups: "Optional[WorkflowGroupStore]", tenant_id: str, workflow_id: str,
-                              steps: "Optional[Iterable[Any]]", *, step_ref_when_unreadable: bool = False
-                              ) -> "Tuple[List[Any], List[int]]":
-    """The steps with each room resolved FOR ONE COMPANY, and the positions that have none yet.
+                              steps: "Optional[Iterable[Any]]") -> "Tuple[List[Any], List[int]]":
+    """The steps with each room resolved FOR ONE COMPANY, and the positions without one: nothing was
+    chosen yet, or the choice could not be read.
 
     Every reader of ``step.group_ref`` reads what this returns, never the stored step: the screen
     that says whether the chain can run, and the turn that hands the conversation over. A step stored
@@ -389,8 +388,7 @@ async def resolve_step_groups(groups: "Optional[WorkflowGroupStore]", tenant_id:
             continue
         ref = await step_group_ref(
             groups, tenant_id, workflow_id, step.position,
-            legacy_group_ref=step.group_ref if step.tenant_id == tenant_id else "",
-            step_ref_when_unreadable=step_ref_when_unreadable)
+            legacy_group_ref=step.group_ref if step.tenant_id == tenant_id else "")
         if not ref:
             without_room.append(int(step.position))
         resolved.append(replace(step, group_ref=ref))

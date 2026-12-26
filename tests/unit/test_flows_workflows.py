@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import FrozenInstanceError
+from inspect import signature
 from types import SimpleNamespace
 
 import pytest
@@ -463,21 +464,22 @@ async def test_a_choice_that_cannot_be_read_is_no_room(answer, caplog):
     assert "secret-dsn" not in caplog.text
 
 
-@pytest.mark.parametrize("option, expected", [
-    (True, "step-room"), (False, ""), (None, ""), (1, ""), ("yes", "")])
-async def test_the_option_that_trusts_the_step_is_the_literal_true(option, expected):
-    groups, steps = Unreadable(RuntimeError("down")), [persona(0, "guide"), room(1, "step-room")]
-    assert await wfs.step_group_ref(groups, HARBOR, CHAIN, 1, legacy_group_ref="step-room",
-                                    step_ref_when_unreadable=option) == expected
-    resolved, without = await wfs.resolve_step_groups(groups, HARBOR, CHAIN, steps,
-                                                      step_ref_when_unreadable=option)
-    assert (resolved[1].group_ref, without) == (expected, [] if expected else [1])
-
-
-async def test_a_chain_whose_rooms_cannot_be_read_has_none_unless_it_is_asked_for():
+async def test_a_chain_whose_rooms_cannot_be_read_has_none(caplog):
+    """The room written on the step may be one the company already left: nobody is sent there."""
     groups = Unreadable(RuntimeError("down"))
-    resolved, without = await wfs.resolve_step_groups(groups, HARBOR, CHAIN, [room(1, "step-room")])
-    assert (resolved[0].group_ref, without) == ("", [1])
+    steps = [persona(0, "guide"), room(1, "step-room")]
+    with caplog.at_level(logging.WARNING, logger="cogno_persona.flows.workflows"):
+        resolved, without = await wfs.resolve_step_groups(groups, HARBOR, CHAIN, steps)
+    assert resolved == [steps[0], room(1, "")] and without == [1]
+    assert [r.getMessage() for r in caplog.records] == ["event=flow_group_read_failed error=RuntimeError"]
+
+
+@pytest.mark.parametrize("reader, asks", [
+    (wfs.step_group_ref, ["groups", "tenant_id", "workflow_id", "position", "legacy_group_ref"]),
+    (wfs.resolve_step_groups, ["groups", "tenant_id", "workflow_id", "steps"])],
+    ids=["one step", "the chain"])
+def test_no_option_lends_the_steps_room_when_the_choice_cannot_be_read(reader, asks):
+    assert list(signature(reader).parameters) == asks
 
 
 async def test_every_step_is_resolved_for_one_company():
