@@ -194,6 +194,11 @@ def test_a_shared_id_is_told_apart():
     assert not any(wfs.is_global_workflow_id(i) for i in (CHAIN, "", "ag:x", None, 7))
 
 
+def test_the_scope_of_the_shared_workflows_is_the_value_that_is_stored():
+    """Databases hold it in the rows they already have: another value would hide every shared chain."""
+    assert GLOBAL_SCOPE == "*"
+
+
 # ── whose workflow ───────────────────────────────────────────────────────────────────────────────
 
 
