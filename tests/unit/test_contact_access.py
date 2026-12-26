@@ -122,6 +122,11 @@ def test_the_words_a_host_writes_its_rule_with():
     assert ACTIONS == ("read", "write", "forget") == (READ, WRITE, FORGET)
 
 
+def test_a_refusal_says_its_reason_however_it_was_raised():
+    for refused in (ContactRefused("no_person"), ContactRefused(reason="no_person")):
+        assert (str(refused), refused.args, refused.reason) == ("no_person", ("no_person",), "no_person")
+
+
 def test_every_reason_of_a_refusal_is_listed():
     assert REFUSALS == ("no_company", "no_person", "role_refused", "role_check_failed",
                         "another_contact", "not_a_contact", "no_room")

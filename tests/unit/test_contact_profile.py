@@ -99,6 +99,12 @@ def test_the_value_of_each_written_field(name, text, value):
     assert field(name, said(text)) is value
 
 
+def test_the_words_a_greeting_stood_between_are_not_read_as_one_request():
+    """A greeting leaves its place empty: "me" and "fala" on its two sides are not "me fala"."""
+    assert field("asking", said("me oi fala do mapa")) is None
+    assert field("asking", said("oi me fala do mapa")) is Asking.DIRECT
+
+
 @pytest.mark.parametrize("hour, value", [
     (0, Period.DAWN), (5, Period.DAWN), (6, Period.MORNING), (11, Period.MORNING), (12, Period.AFTERNOON),
     (17, Period.AFTERNOON), (18, Period.EVENING), (23, Period.EVENING),
