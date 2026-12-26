@@ -1,0 +1,12 @@
+"""
+cogno_persona.contact — what a company remembers about one person, and who may read it.
+
+Two modules, imported by their path:
+
+* :mod:`cogno_persona.contact.access` — the company, the person and the role behind every call: the first
+  argument of whatever reads, writes or forgets something about somebody.
+* :mod:`cogno_persona.contact.memo` — the private note about a person and the topics they enjoy: which
+  parts a turn may read, the block a prompt carries, and the cut that keeps the note out of a reply.
+
+None of them runs a turn, calls a model, reads the environment or writes a log line.
+"""
