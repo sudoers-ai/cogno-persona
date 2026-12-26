@@ -112,13 +112,14 @@ def effective_workflow_id(identity: Any, tenant: Any, *, roles: "Iterable[str]",
 
     ``role_of`` reads the role. By default a role that is missing, blank or unknown is not in
     ``roles``, so that contact enters no chain. A host that already reads such a contact as a visitor
-    passes the function that does it.
+    passes the function that does it. What it answers is compared like ``roles``, by
+    :func:`plain_role`: spaces around it and capitals make no difference.
     """
     own = identity_workflow_id(identity)
     if own:
         return own
     welcome = {plain_role(r) for r in ((roles,) if isinstance(roles, str) else roles)} - {""}
-    if role_of(getattr(identity, "role", "")) not in welcome:
+    if plain_role(role_of(getattr(identity, "role", ""))) not in welcome:
         return ""
     base = getattr(tenant, "base_workflow_id", "")
     return base.strip() if isinstance(base, str) else ""

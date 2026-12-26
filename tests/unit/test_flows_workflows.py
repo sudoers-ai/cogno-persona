@@ -244,6 +244,21 @@ def test_the_host_may_read_an_unknown_role_as_a_visitor():
     assert wfs.effective_workflow_id(contact("STAFF"), COMPANY, roles=VISITOR, role_of=reads) == ""
 
 
+@pytest.mark.parametrize("answer", ["visitor", " Visitor ", "VISITOR"])
+def test_the_role_the_host_answers_is_compared_as_every_other_one(answer):
+    """However the host writes it: an answer in lower case does not keep everybody out of the chain."""
+    who = contact("anything")
+    for roles in (VISITOR, "visitor"):
+        assert wfs.effective_workflow_id(who, COMPANY, roles=roles, role_of=lambda _: answer) == "base-chain"
+    assert wfs.effective_workflow_id(who, COMPANY, roles=("STAFF",), role_of=lambda _: answer) == ""
+
+
+@pytest.mark.parametrize("answer", ["", "  ", None])
+def test_a_host_that_answers_no_role_puts_nobody_in_the_chain(answer):
+    for roles in (VISITOR, ("", "visitor")):
+        assert wfs.effective_workflow_id(contact(), COMPANY, roles=roles, role_of=lambda _: answer) == ""
+
+
 @pytest.mark.parametrize("base", ["", "  ", None, 7])
 def test_a_company_without_a_base_has_no_chain(base):
     company = SimpleNamespace(base_workflow_id=base)
