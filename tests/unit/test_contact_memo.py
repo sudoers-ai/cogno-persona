@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import time
 import traceback
 from dataclasses import FrozenInstanceError, replace
 
@@ -500,6 +501,77 @@ def test_two_stretches_of_one_clause_are_one_clause():
 def test_every_clause_a_long_stretch_crosses_leaves():
     done = cut("Fine. He argues, over, the price; so that is all.", MEMO)
     assert (done.text, done.clauses) == ("Fine. So that is all.", 3)
+
+
+VALUES = ["R$ 47,30", "$47.30", "R$ 2.318,05", "2,318.05", "18:45", "18:45:07", "03.09.2041",
+          "2041-09-03T18:45", "v3.7.2", "ana.lima@example.com", "https://shop.example/a?b=1,2;c:3#d.e", "10.0.0.7",
+          "1/2,5", "-4,5"]
+
+
+@pytest.mark.parametrize("value", VALUES)
+def test_a_cut_never_changes_a_value(value):
+    """A comma, a dot or a colon inside a number, an address or an hour ends no clause: what is left has the
+    value whole or not at all."""
+    piece = re.split(r"[.,:;?!]", value)[0]
+    for reply, left in (
+            (f"Your boat is ready. It is {value} as he argues over the price. See you soon.",
+             "Your boat is ready. See you soon."),
+            (f"It is {value} today, he argues over the price. See you.", f"It is {value} today. See you."),
+            (f"It is {value}, he argues over the price. See you.", f"It is {value}. See you."),
+            (f"He argues over the price, {value} is the one. See you.", f"{value} is the one. See you."),
+            (f"See you. He argues over the price: {value}", f"See you. {value}"),
+            (f"He argues over the price.\n{value}\nSee you soon.", f"{value}\nSee you soon.")):
+        done = cut(reply, MEMO).text
+        assert done == left
+        assert value in done or piece not in done
+
+
+@pytest.mark.parametrize("reply, left", [
+    ("It is 47. He argues over the price\n30 boats came.", "It is 47.\n30 boats came."),
+    ("It is 47, he argues over the price\n30 boats came.", "It is 47\n30 boats came."),
+    ("It is 47.\nHe argues over the price\n30 boats came.", "It is 47.\n30 boats came."),
+    ("It is 47. He argues over the price. Argues over the price\n30 boats came.", "It is 47.\n30 boats came."),
+    ("He argues over the price\n30 boats came.", "30 boats came."),
+    ("30 boats came. It is 47. He argues over the price\n", "30 boats came. It is 47."),
+], ids=["a sentence before", "a comma before", "a line before", "two clauses", "nothing before",
+        "nothing after"])
+def test_a_cut_makes_no_value_out_of_its_two_sides(reply, left):
+    assert cut(reply, MEMO).text == left
+
+
+def test_a_long_run_of_marks_costs_what_its_length_does():
+    """Each run is tried from its first mark alone, so a run that ends no clause is not read once per mark."""
+    assert [m.span() for m in notes._DELIMS.finditer("a..,;b.. c.\n\n. d")] == [(6, 8), (10, 14)]
+
+    def cost(marks):
+        text, best = "." * marks + "x", float("inf")
+        for _ in range(7):
+            start = time.perf_counter()
+            assert notes._segments(text) == [(0, marks + 1, marks + 1)]
+            best = min(best, time.perf_counter() - start)
+        return best
+    assert cost(32_000) < 30 * cost(4_000)             # 8 when it follows the length, 64 when its square
+
+
+@pytest.mark.parametrize("text, most, left", [
+    ("owes R$ 47,30 since May", 11, "owes R$"),
+    ("owes R$ 47,30 since May", 13, "owes R$ 47,30"),
+    ("owes R$ 47,30 since May", 16, "owes R$ 47,30"),
+    ("writes from ana.lima@example.com", 25, "writes from"),
+    ("owes R$ 47,30", 13, "owes R$ 47,30"),
+    ("sempre atrás, não às 9", 12, "sempre"),
+    ("sempre atrás, não às 9", 13, "sempre atrás,"),
+    ("wwwwwwww", 4, "wwww"),
+    ("\u6c49" * 6, 4, "\u6c49" * 4),
+    ("\u6c49 " + "\u6c49" * 4 + "47,30", 9, "\u6c49 " + "\u6c49" * 4),
+], ids=["inside a value", "at its end", "inside a word", "inside an address", "all of it",
+        "a word with an accent", "at the end of one", "one long word", "words with no space",
+        "a value after them"])
+def test_a_ceiling_never_changes_a_value(text, most, left):
+    long = replace(RECORD, memo=text, affinity=text, memo_learned=[], affinity_learned=[])
+    for read in (contact_memo_of, contact_affinity_of):
+        assert read(who(), long, room=None, guard=guard, max_chars=most) == left
+    assert f"<crew_note>\n{left}\n</crew_note>" in block(text, max_chars=most)
 
 
 MEETING = "red kite blue tern grey owl"

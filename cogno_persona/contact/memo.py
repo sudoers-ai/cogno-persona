@@ -190,6 +190,21 @@ def _guarded(guard: Guard, text: str) -> str:
     return safe
 
 
+#: What a word, a number or an address does not go on through: a space, and the scripts (from the Thai on,
+#: and from the Chinese on) that write with no space between words.
+_BREAK = re.compile("[\\s\u0e00-\u1dff\u2e80-\U0010ffff]")
+
+
+def _up_to(text: str, most: int) -> str:
+    """The start of ``text`` in ``most`` characters, without the word the ceiling falls inside: half of
+    "1.250,00" is another number. A text that is all one longer word is cut inside it."""
+    at = min(most, len(text))
+    if at < len(text) and not _BREAK.match(text[at]):
+        while at and not _BREAK.match(text[at - 1]):
+            at -= 1
+    return text[:at].rstrip() or text[:most].rstrip()
+
+
 def _known(access: ContactAccess, record: "Optional[ContactRecord]", linked: "Iterable[ContactRecord]",
            team: "Callable[[Optional[ContactRecord]], str]", learned: str, *, room: "Optional[str]",
            guard: Guard, max_chars: int, group_use: bool) -> str:
@@ -205,7 +220,7 @@ def _known(access: ContactAccess, record: "Optional[ContactRecord]", linked: "It
         if room is None:                    # the team wrote about the person, not for the room
             parts.append(team(row))
         parts += learned_texts(getattr(row, learned, None), room=room, group_use=group_use)
-    joined = ". ".join(part for part in parts if part)[:max_chars].rstrip()
+    joined = _up_to(". ".join(part for part in parts if part), max_chars)
     return _guarded(guard, joined) if joined else ""
 
 
@@ -218,7 +233,7 @@ def contact_memo_of(access: ContactAccess, record: "Optional[ContactRecord]", *,
 
     ``room`` is required because forgetting it would show a group what was said in private: ``None`` is
     the person's own private chat, and a room's id reads only what was learned in that room. ``max_chars``
-    cuts the text before the guard sees it.
+    cuts the text at the end of a word, before the guard sees it.
 
     ``linked`` are the records of the SAME person under their other ids (another channel). The host says
     they are the same person; nothing here can check it. One of another company is left out, and so is
@@ -270,7 +285,7 @@ def contact_block(text: str, *, wording: BlockWording, guard: Guard, max_chars: 
     if not callable(guard) or guard is guarded_when_rendered:
         raise PromptGuardError("a guard is required")
     whole(max_chars, "max_chars")
-    raw = _without_fence(_text(text)[:max_chars], wording.fence)
+    raw = _without_fence(_up_to(_text(text), max_chars), wording.fence)
     body = _without_fence(_guarded(guard, raw), wording.fence) if raw else ""
     if not body:
         return ""
@@ -317,8 +332,10 @@ class MemoRedaction:
         return self.spans > 0
 
 
-# A clause is the smallest unit that leaves: a hole in the middle of one would be shipped otherwise.
-_DELIMS = re.compile(r"[.!?…;:,\n]+")
+# A clause is the smallest unit that leaves: a hole in the middle of one would be shipped otherwise. A mark
+# ends one only before a space or at the end: the comma of "89,90" and the dot of an address are inside a
+# value, and a cut there would send another one. A run of marks is tried from its first mark alone.
+_DELIMS = re.compile(r"(?:(?<![.!?…;:,])[.!?…;:,]+(?!\S)|\n)+")
 _SENTENCE_END = re.compile(r"[.!?…\n]")
 #: Cutting a clause brings its neighbours together, and they may repeat the memo in their turn.
 _MAX_PASSES = 8
@@ -334,9 +351,13 @@ def _segments(text: str) -> "List[Tuple[int, int, int]]":
     return [*out, (cursor, len(text), len(text))]
 
 
+#: What a word does not have, and an address, a version or a file name does.
+_IN_A_VALUE = re.compile(r"[\d_@.:/\\]")
+
+
 def _capitalize_first(text: str) -> str:
     body = text.lstrip()
-    if not body[:1].isalpha():
+    if not body[:1].isalpha() or _IN_A_VALUE.search(body.split(None, 1)[0]):
         return text
     return text[:-len(body)] + body[0].upper() + body[1:]
 
@@ -377,6 +398,8 @@ def _cut(reply: str, spans: "Sequence[Tuple[int, int]]") -> "Tuple[str, int]":
             if capitalize:
                 clause = _capitalize_first(clause)
                 capitalize = False
+            if pieces and clause and not (clause[0].isspace() or pieces[-1][1].endswith("\n")):
+                pieces[-1][1] += "\n"       # the line that a cut clause ended: "47." and "30" are not "47.30"
             pieces.append([clause, delim])
         opens = ends
     text = "".join(clause + delim for clause, delim in pieces).strip()
@@ -392,6 +415,9 @@ def redact_memo_in_reply(reply: str, memo: str, *, quoted: Quoted, fallback: str
     for byte. Fewer than ``min_words_left`` words left: ``fallback``, a sentence of the host's that names
     nothing. When ``quoted`` raises, or answers what is not a stretch of the reply, there is no checked
     reply: :class:`NoteCheckError`.
+
+    No value changes: a mark ends a clause only before a space, so an amount, an hour or an address
+    leaves whole or stays whole.
 
     What is left is compared again, because two clauses that a cut brought together may repeat the memo
     between them. ``recheck=False`` compares once, and can let such a pair out."""
