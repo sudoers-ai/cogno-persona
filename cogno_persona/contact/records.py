@@ -9,7 +9,8 @@ doors stand in front of it, each one asking the role first:
 * :func:`write_record` writes it whole, inside its :class:`RecordLimits`, and only over the record the
   writer had read. One that read it before the person was forgotten cannot write it back;
 * :func:`forget_person` removes the record, reads again to see that it is gone, and says what was removed
-  and what was not (:class:`Forgotten`).
+  and what was not (:class:`Forgotten`). Only a delete that ended well and a read that finds nothing are
+  ``complete``.
 
 A computed profile (:mod:`cogno_persona.contact.profile`, :mod:`cogno_persona.contact.attention`) is not
 stored here. A host that keeps one forgets it too.
@@ -208,10 +209,14 @@ RECORD = "record"
 #: What can be removed: each part of a record, or :data:`RECORD`.
 FORGET_PARTS = (*(f.name for f in fields(ContactRecord)[2:]), RECORD)
 #: Why something was not removed. ``delete_failed``: the store raised, and it is still there.
-#: ``still_there``: the store said nothing, and it is still there. ``unconfirmed``: whether it is there
-#: could not be read. ``another_contact``: the store answers another person's record for this one, so
-#: nothing was deleted, or nothing is known of what was.
+#: ``still_there``: the store said nothing, and it is still there. ``unconfirmed``: nobody knows, because
+#: the store could not be read afterwards, or because the delete raised and may have stopped half way,
+#: with a part left where the read does not look. ``another_contact``: the store answers another person's
+#: record for this one, so nothing was deleted, or nothing is known of what was.
 UNREMOVED_REASONS = ("delete_failed", "still_there", "unconfirmed", "another_contact")
+#: How a forgetting ended. ``complete``: nothing is left. ``unconfirmed``: something may be.
+#: ``incomplete``: something is.
+FORGET_STATES = ("complete", "incomplete", "unconfirmed")
 
 
 @dataclass(frozen=True)
@@ -227,7 +232,7 @@ class Unremoved:
 class Forgotten:
     """What :func:`forget_person` did. ``removed`` names the parts that held something and are gone;
     :data:`RECORD` when it is gone and what it held could not be read. Both lists empty: nothing was
-    kept about that person."""
+    kept about that person. It is true (``if done:``) only when it is ``complete``."""
 
     tenant_id: str
     person_id: str = field(repr=False)
@@ -235,9 +240,19 @@ class Forgotten:
     not_removed: "Tuple[Unremoved, ...]"
 
     @property
+    def state(self) -> str:
+        """One of :data:`FORGET_STATES`."""
+        if not self.not_removed:
+            return "complete"
+        return "unconfirmed" if any(one.reason == "unconfirmed" for one in self.not_removed) else "incomplete"
+
+    @property
     def complete(self) -> bool:
         """Is there nothing left? Only this one is an answer to "erase what you know about me"."""
-        return not self.not_removed
+        return self.state == "complete"
+
+    def __bool__(self) -> bool:
+        return self.complete
 
 
 def _held(record: "Optional[ContactRecord]") -> "Tuple[str, ...]":
@@ -250,8 +265,9 @@ async def forget_person(access: ContactAccess, store: ContactRecordStore) -> For
 
     It deletes even when the record cannot be read first: one that is damaged must not be one that can
     never be forgotten. Then it reads again, because a store that raised nothing may have removed
-    nothing. A failure of the store is in the answer and is not raised. Call it again until
-    ``complete``.
+    nothing. When the delete raised, a read that finds nothing proves nothing either: the answer is
+    ``unconfirmed``, with the parts that were there before. A failure of the store is in the answer and
+    is not raised. Call it again until ``complete``.
 
     The person's refusal to be learned from in groups goes with the rest: a host that must remember it
     keeps it elsewhere. A person with several ids (one per channel) is forgotten once for each."""
@@ -270,8 +286,8 @@ async def forget_person(access: ContactAccess, store: ContactRecordStore) -> For
     except Exception as exc:
         failed = type(exc).__name__
     after, unseen = await _look(access, store)
-    if unseen:
-        return said((), Unremoved(RECORD, "unconfirmed", failed or unseen))
+    if unseen or (failed and after is None):
+        return said((), *(Unremoved(part, "unconfirmed", failed or unseen) for part in held or (RECORD,)))
     if after is None:
         return said(held)
     if not access.owns(after):
@@ -284,6 +300,7 @@ async def forget_person(access: ContactAccess, store: ContactRecordStore) -> For
 
 __all__ = [
     "FORGET_PARTS",
+    "FORGET_STATES",
     "RECORD",
     "UNREMOVED_REASONS",
     "ContactRecordStore",

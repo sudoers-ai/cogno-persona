@@ -12,6 +12,7 @@ from cogno_persona.contact.access import FORGET, READ, WRITE, ContactAccess, Con
 from cogno_persona.contact.memo import ContactRecord
 from cogno_persona.contact.records import (
     FORGET_PARTS,
+    FORGET_STATES,
     RECORD,
     UNREMOVED_REASONS,
     ContactRecordStore,
@@ -341,24 +342,78 @@ async def test_only_what_held_something_is_said_to_be_removed(row, removed):
 @pytest.mark.parametrize("store, removed, left", [
     (Flaky(FULL, delete="fails"), (), [Unremoved(p, "delete_failed", "TimeoutError") for p in PARTS]),
     (Flaky(FULL, delete="does nothing"), (), [Unremoved(p, "still_there") for p in PARTS]),
-    (Flaky(FULL, delete="fails late"), PARTS, []),
+    (Flaky(FULL, delete="fails late"), (), [Unremoved(p, "unconfirmed", "TimeoutError") for p in PARTS]),
+    (Flaky(delete="fails late"), (), [Unremoved(RECORD, "unconfirmed", "TimeoutError")]),
+    (Flaky(FULL, reads=["fails"], delete="fails late"), (),
+     [Unremoved(RECORD, "unconfirmed", "TimeoutError")]),
     (Flaky(FULL, delete=ContactRecord(HARBOR, "p-17", affinity="old maps")),
      tuple(p for p in PARTS if p != "affinity"), [Unremoved("affinity", "still_there")]),
     (Flaky(FULL, delete=ContactRecord(HARBOR, "p-17")), PARTS, [Unremoved(RECORD, "still_there")]),
     (Flaky(FULL, reads=["fails"]), (RECORD,), []),
     (Flaky(FULL, reads=["fails"], delete="does nothing"), (), [Unremoved(p, "still_there") for p in PARTS]),
-    (Flaky(FULL, reads=[None, "fails"]), (), [Unremoved(RECORD, "unconfirmed", "ConnectionError")]),
-    (Flaky(FULL, reads=[None, "fails"], delete="fails"), (),
+    (Flaky(FULL, reads=[None, "fails"]), (), [Unremoved(p, "unconfirmed", "ConnectionError") for p in PARTS]),
+    (Flaky(FULL, reads=["fails", "fails"], delete="fails"), (),
      [Unremoved(RECORD, "unconfirmed", "TimeoutError")]),
     (Flaky(FULL, reads=[None, replace(FULL, tenant_id=ORCHARD)]), (),
      [Unremoved(RECORD, "another_contact")]),
-], ids=["the delete fails", "the delete does nothing", "the delete fails after it deleted", "one part stays",
+], ids=["the delete fails", "the delete does nothing", "the delete fails after it deleted",
+        "the delete fails over nothing", "the delete fails and nothing was known", "one part stays",
         "an empty row stays", "cannot be read first", "cannot be read, and stays", "cannot be read after",
         "nothing works", "another record after"])
 async def test_what_was_not_removed_is_said_with_its_reason(store, removed, left):
     done = await forget_person(who(FORGET), store)
-    assert (done.removed, list(done.not_removed), done.complete) == (removed, left, not left)
+    assert (done.removed, list(done.not_removed)) == (removed, left)
+    assert done.complete is bool(done) is (not left)
     assert store.deleted == [(HARBOR, "p-17")]
+
+
+class TwoTables:
+    """The texts in one table and the learned items in another; a read starts from the texts."""
+
+    def __init__(self, failures):
+        self.texts, self.items, self.failures = {"p-17": "calls at dawn"}, {"p-17": [item("figs")]}, failures
+
+    async def get(self, tenant_id, person_id):
+        if person_id not in self.texts:
+            return None
+        return ContactRecord(tenant_id, person_id, memo=self.texts[person_id],
+                             memo_learned=list(self.items.get(person_id, ())))
+
+    async def delete(self, tenant_id, person_id):
+        self.texts.pop(person_id, None)
+        if self.failures:
+            self.failures -= 1
+            raise TimeoutError("the second table")
+        self.items.pop(person_id, None)
+
+
+async def test_a_delete_that_fails_half_way_is_never_complete():
+    """The read finds nothing, and the items are still there: what was not confirmed is said, part by part,
+    until a delete ends well."""
+    store = TwoTables(failures=2)
+    first = await forget_person(who(FORGET), store)
+    assert (first.state, first.complete, bool(first), first.removed) == ("unconfirmed", False, False, ())
+    assert first.not_removed == (Unremoved("memo", "unconfirmed", "TimeoutError"),
+                                 Unremoved("memo_learned", "unconfirmed", "TimeoutError"))
+    second = await forget_person(who(FORGET), store)
+    assert (second.state, second.not_removed) == (
+        "unconfirmed", (Unremoved(RECORD, "unconfirmed", "TimeoutError"),))
+    assert store.items
+    third = await forget_person(who(FORGET), store)
+    assert (third.state, bool(third)) == ("complete", True) and not store.items
+
+
+@pytest.mark.parametrize("left, state", [
+    ((), "complete"),
+    ((Unremoved("memo", "still_there"),), "incomplete"),
+    ((Unremoved("memo", "delete_failed", "TimeoutError"),), "incomplete"),
+    ((Unremoved(RECORD, "another_contact"),), "incomplete"),
+    ((Unremoved("memo", "unconfirmed", "TimeoutError"),), "unconfirmed"),
+], ids=["nothing left", "still there", "the delete failed", "another contact", "not confirmed"])
+def test_only_a_complete_forgetting_is_true(left, state):
+    done = Forgotten(HARBOR, "p-17", (), left)
+    assert state in FORGET_STATES == ("complete", "incomplete", "unconfirmed")
+    assert (done.state, done.complete, bool(done)) == (state, state == "complete", state == "complete")
 
 
 @pytest.mark.parametrize("row", [replace(FULL, tenant_id=ORCHARD), replace(FULL, person_id="p-18")],
