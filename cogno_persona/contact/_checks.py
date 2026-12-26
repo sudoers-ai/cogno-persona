@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Mapping
+from typing import Any, Callable, Dict, List, Mapping
 
 from cogno_persona.flows._ids import is_named
 
@@ -47,4 +47,18 @@ def well_formed_items(raw: Any) -> "List[Dict[str, Any]]":
     return out
 
 
-__all__ = ["is_named", "text_of", "well_formed_items", "whole"]
+class HostFunctionError(Exception):
+    """A function of the host's failed over something a person wrote. Carries the name of the function and
+    the class of what it raised, and no text: such an error quotes what it was given."""
+
+
+def answer_of(name: str, function: "Callable[[str], Any]", text: str) -> Any:
+    """What the host's ``function`` answers about ``text``."""
+    try:
+        return function(text)
+    except Exception as exc:
+        failed = type(exc).__name__
+    raise HostFunctionError(f"{name} raised {failed}")      # here, so the other error is not chained to it
+
+
+__all__ = ["HostFunctionError", "answer_of", "is_named", "text_of", "well_formed_items", "whole"]

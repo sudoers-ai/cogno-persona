@@ -32,7 +32,7 @@ from datetime import datetime, tzinfo
 from enum import Enum
 from typing import Any, Callable, Dict, List, Optional, Pattern, Sequence, Tuple
 
-from cogno_persona.contact._checks import is_named, whole
+from cogno_persona.contact._checks import HostFunctionError, answer_of, is_named, whole
 from cogno_persona.contact.access import READ, ContactAccess
 
 
@@ -169,7 +169,8 @@ class ProfileRules:
     * ``short_max_words``, ``medium_max_words``: a typed message of up to this many words is short; up to
       the next, medium; above it, long.
     * ``context_min_words``: this many words before the request make it a request with context.
-    * ``marks``, ``fold``: the language, and how its text is folded before the marks are looked for.
+    * ``marks``, ``fold``: the language, and how its text is folded before the marks are looked for. A
+      fold that fails is a :class:`HostFunctionError`.
     * ``traits``: the trait each value suggests, in order (:data:`TRAIT_OF`)."""
 
     min_messages: int
@@ -255,7 +256,7 @@ def _labels(access: ContactAccess, messages: "Sequence[WrittenMessage]", rules: 
     A message of somebody else, or with no text, counts nowhere; with no ``tz`` the period has no
     sample."""
     said = [m for m in messages if access.owns(m) and is_named(m.text)]
-    typed = [rules.fold(m.text) for m in said if not m.audio]
+    typed = [answer_of("fold", rules.fold, m.text) for m in said if not m.audio]
     asking = [_asking(t, rules) for t in typed]
     period = [_period(m.at, tz) for m in said] if tz is not None else []
     return {
@@ -323,6 +324,7 @@ __all__ = [
     "ContactProfile",
     "Formality",
     "GroupRole",
+    "HostFunctionError",
     "Marks",
     "Medium",
     "Period",

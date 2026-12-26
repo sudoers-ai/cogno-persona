@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import random
 import re
+import traceback
 from dataclasses import FrozenInstanceError, fields, replace
 from datetime import datetime, timedelta, timezone
 from enum import Enum
@@ -20,6 +21,7 @@ from cogno_persona.contact.profile import (
     ContactProfile,
     Formality,
     GroupRole,
+    HostFunctionError,
     Medium,
     Period,
     ProfileRules,
@@ -200,6 +202,19 @@ def test_nobody_elses_messages_count():
 def test_a_role_that_may_not_read_is_refused(ask):
     with pytest.raises(ContactRefused, match="^role_refused$"):
         ask(who(allowed=False))
+
+
+@pytest.mark.parametrize("ask", [lambda m, r: profile_of(who(), m, tz=UTC, rules=r),
+                                 lambda m, r: suggest_trait(who(), m, rules=r)], ids=["a profile", "a trait"])
+def test_what_the_fold_raises_is_named_by_its_class_alone(ask):
+    """The error of a fold quotes what it could not read, and here that is what a person wrote."""
+    def breaks(text):
+        raise LookupError(text)
+    with pytest.raises(HostFunctionError) as error:
+        ask(said("o farol fica atrás do porto"), replace(RULES, fold=breaks))
+    assert str(error.value) == "fold raised LookupError"
+    assert error.value.__context__ is None and error.value.__cause__ is None
+    assert "farol" not in "".join(traceback.format_exception(error.type, error.value, None))
 
 
 def test_no_word_of_theirs_comes_out():

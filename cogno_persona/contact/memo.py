@@ -31,7 +31,8 @@ from enum import Enum
 from typing import (Any, Callable, Collection, Dict, FrozenSet, Iterable, List, Mapping, Optional,
                     Sequence, Tuple, Union)
 
-from cogno_persona.contact._checks import is_named, text_of, well_formed_items, whole
+from cogno_persona.contact._checks import (HostFunctionError, answer_of, is_named, text_of,
+                                           well_formed_items, whole)
 from cogno_persona.contact.access import READ, ContactAccess, ContactRefused
 
 #: ``guard(text)`` → the same text, safe inside a prompt.
@@ -348,18 +349,24 @@ def contact_block(text: str, *, wording: BlockWording, guard: Guard, max_chars: 
 # ── the words two texts share ────────────────────────────────────────────────────────────────────
 
 
+def _words(tokens: Tokens, text: str) -> "List[str]":
+    return answer_of("tokens", lambda said: list(tokens(said)), text or "")
+
+
 def content_words(text: str, *, tokens: Tokens, stopwords: "Collection[str]") -> str:
     """The words of ``text`` that carry content, joined by a space. Give it to whatever finds a
-    repetition as its fold: a function word then leaves both sides, and the words around it meet."""
-    return " ".join(word for word in tokens(text or "") if word not in stopwords)
+    repetition as its fold: a function word then leaves both sides, and the words around it meet. When
+    ``tokens`` fails there is no answer: :class:`HostFunctionError`."""
+    return " ".join(word for word in _words(tokens, text) if word not in stopwords)
 
 
 def affinity_words_in(text: str, affinity: str, *, tokens: Tokens, stopwords: "Collection[str]",
                       min_chars: int) -> "FrozenSet[str]":
-    """The content words of ``affinity`` with ``min_chars`` letters or more that ``text`` also has."""
+    """The content words of ``affinity`` with ``min_chars`` letters or more that ``text`` also has. When
+    ``tokens`` fails there is no answer: :class:`HostFunctionError`."""
     whole(min_chars, "min_chars")
-    wanted = {word for word in tokens(affinity or "") if len(word) >= min_chars and word not in stopwords}
-    return frozenset(wanted & set(tokens(text or ""))) if wanted else frozenset()
+    wanted = {word for word in _words(tokens, affinity) if len(word) >= min_chars and word not in stopwords}
+    return frozenset(wanted & set(_words(tokens, text))) if wanted else frozenset()
 
 
 # ── the memo never leaves in a reply ─────────────────────────────────────────────────────────────
@@ -498,6 +505,7 @@ __all__ = [
     "PRIVATE_CHAT",
     "BlockWording",
     "ContactRecord",
+    "HostFunctionError",
     "MemoRedaction",
     "NoteCheckError",
     "PrivateChat",

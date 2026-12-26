@@ -18,6 +18,7 @@ from cogno_persona.contact.memo import (
     PRIVATE_CHAT,
     BlockWording,
     ContactRecord,
+    HostFunctionError,
     MemoRedaction,
     NoteCheckError,
     PromptGuardError,
@@ -540,6 +541,22 @@ def test_the_content_words():
 def test_the_topics_a_text_touches(text, found):
     known = "maps, kiln, owl, with the"
     assert affinity_words_in(text, known, tokens=tokens, stopwords=STOPWORDS, min_chars=4) == found
+
+
+@pytest.mark.parametrize("lazy", [False, True], ids=["at once", "at the first word"])
+def test_what_the_tokens_raise_is_named_by_its_class_alone(lazy):
+    def breaks(text):
+        raise LookupError(text)
+
+    def late(text):
+        yield breaks(text)
+    host = {"tokens": late if lazy else breaks, "stopwords": STOPWORDS}
+    for call in (lambda: content_words(SECRET, **host),
+                 lambda: affinity_words_in(SECRET, SECRET, min_chars=1, **host)):
+        with pytest.raises(HostFunctionError) as error:
+            call()
+        assert str(error.value) == "tokens raised LookupError"
+        assert error.value.__context__ is None and error.value.__cause__ is None
 
 
 def test_nothing_is_read_as_an_empty_text():
