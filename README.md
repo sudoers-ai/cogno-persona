@@ -340,6 +340,54 @@ a required argument. The library ships no prompt guard; pass the one your prompt
 Nothing to add returns the base byte for byte, and an empty base stays empty, so a guard an
 earlier decision skipped is never armed again.
 
+### 14. `flows` — the chain a conversation is handed through, and what a company changes in a persona
+
+A company may want every new contact to pass by a guide, then a clerk, and end with a person. That is
+data: an ordered chain, validated without a catalogue and read by the host that moves the conversation.
+Two modules, imported by their path.
+
+```python
+import asyncio
+from types import SimpleNamespace
+
+from cogno_persona.flows.tenant_personas import InMemoryTenantPersonaStore, TenantPersona
+from cogno_persona.flows.workflows import (GLOBAL_SCOPE, InMemoryWorkflowGroupStore, InMemoryWorkflowStore,
+                                           Workflow, WorkflowStep, effective_workflow_id,
+                                           mint_global_workflow_id, resolve_step_groups, validate_workflow)
+
+
+async def main():
+    wid = mint_global_workflow_id()                      # shared: every company may use it
+    chain = Workflow(GLOBAL_SCOPE, wid, name="Welcome", max_handoffs=2)
+    steps = [WorkflowStep(GLOBAL_SCOPE, wid, 0, "persona", persona_id="GUIDE"),
+             WorkflowStep(GLOBAL_SCOPE, wid, 1, "human_group", group_ref="any-room")]   # see below
+    print(validate_workflow(chain, steps, longest_prompt=500, handoffs=(1, 5)))      # () — a good chain
+
+    flows, rooms = InMemoryWorkflowStore(), InMemoryWorkflowGroupStore()
+    await flows.save(chain, steps)
+
+    contact, company = SimpleNamespace(role="visitor", extra={}), SimpleNamespace(base_workflow_id=wid)
+    print(effective_workflow_id(contact, company, roles=("VISITOR",)) == wid)          # True
+
+    _, stored = await flows.get("acme", wid)
+    print((await resolve_step_groups(rooms, "acme", wid, stored))[1])                  # [1] — no room yet
+    await rooms.set_ref("acme", wid, 1, "front-desk")
+    resolved, without_room = await resolve_step_groups(rooms, "acme", wid, stored)
+    print(resolved[1].group_ref, without_room)                                         # front-desk []
+
+    settings = InMemoryTenantPersonaStore()              # one row per company and persona
+    await settings.upsert(TenantPersona("acme", "GUIDE", display_name="Iris", custom_rules="Be brief."))
+    print((await settings.set_enabled("acme", "GUIDE", False)).display_name)           # Iris
+
+
+asyncio.run(main())
+```
+
+The validator asks for a room on a step of people, and the one written on a shared step is read by
+nobody: it would hand every company's contacts to one company's people. When the store of rooms cannot
+answer, the step has no room and the failure is logged. A contact whose role is missing or unknown enters
+no chain, unless the host says how to read that role (`role_of=`).
+
 ## Design
 
 | Principle | How |
